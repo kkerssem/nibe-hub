@@ -2,7 +2,7 @@ use anyhow::Result;
 use chrono_tz::Tz;
 use nibe_core::analysis;
 use nibe_core::api::{AID_MODE_ON, SMART_MODE_AWAY};
-use nibe_core::db::Reader;
+use nibe_core::db::{CatalogFilter, Reader};
 use nibe_core::series::{round, Agg};
 use nibe_core::timeutil::{fmt_ts, now_ms, parse_bucket, parse_time};
 use rmcp::{
@@ -51,6 +51,10 @@ pub struct ListArgs {
     pub search: Option<String>,
     /// Only points with this unit, e.g. "°C", "W", "kWh", "Hz", "m³/h".
     pub unit: Option<String>,
+    /// Only points that first appeared at or after this time, e.g. "-2d" or "2026-12-05" (same notation as `series`). Finds points added by a firmware update.
+    pub new_since: Option<String>,
+    /// Only points the pump no longer reports (missing from the newest catalogue refresh), e.g. removed by a firmware update.
+    pub gone: Option<bool>,
     /// Maximum number of results (default 50, at most 500).
     pub limit: Option<usize>,
 }
@@ -132,19 +136,35 @@ impl NibeServer {
         .await
     }
 
-    #[tool(description = "Search the catalogue of NIBE data points by title words, unit or id. Returns id, title, unit, scale divisor, whether the point is writable on the heat pump (this server never writes) and the Modbus register.")]
+    #[tool(description = "Search the catalogue of NIBE data points by title words, unit or id. Returns id, title, unit, scale divisor, whether the point is writable on the heat pump (this server never writes), the Modbus register and first_seen (when the collector first found the point). Use `new_since` to find points a firmware update added and `gone` for points the pump no longer reports (they keep their history and show last_seen). The catalogue is refreshed when the collector starts and daily, so a firmware change shows up within a day.")]
     async fn list_points(&self, Parameters(a): Parameters<ListArgs>) -> Result<CallToolResult, McpError> {
-        self.run(move |r, _, _| {
-            let pts = r.search(a.search.as_deref(), a.unit.as_deref(), a.limit.unwrap_or(50))?;
-            Ok(json!({"count": pts.len(), "points": pts.iter().map(|p| json!({
-                "id": p.id, "title": p.title, "unit": p.unit, "divisor": p.divisor,
-                "writable": p.writable, "modbus_register": p.modbus_register,
-            })).collect::<Vec<_>>()}))
+        self.run(move |r, tz, now| {
+            let filter = CatalogFilter {
+                first_seen_from_ms: a.new_since.as_deref().map(|s| parse_time(s, now, tz)).transpose()?,
+                gone_only: a.gone.unwrap_or(false),
+            };
+            let pts = r.search_filtered(a.search.as_deref(), a.unit.as_deref(), &filter, a.limit.unwrap_or(50))?;
+            let refreshed = r.last_catalog_ms()?;
+            Ok(json!({
+                "count": pts.len(),
+                "catalogue_refreshed": refreshed.map(|t| fmt_ts(t, tz)),
+                "points": pts.iter().map(|p| {
+                    let mut v = json!({
+                        "id": p.id, "title": p.title, "unit": p.unit, "divisor": p.divisor,
+                        "writable": p.writable, "modbus_register": p.modbus_register,
+                        "first_seen": fmt_ts(p.first_seen_ms, tz),
+                    });
+                    if Some(p.last_seen_ms) != refreshed {
+                        v["last_seen"] = json!(fmt_ts(p.last_seen_ms, tz));
+                    }
+                    v
+                }).collect::<Vec<_>>(),
+            }))
         })
         .await
     }
 
-    #[tool(description = "Full catalogue entry for one point, including NIBE's description of the value coding (for example '20 = Stopped, 40 = Starting, 60 = Running') and its latest value.")]
+    #[tool(description = "Full catalogue entry for one point, including NIBE's description of the value coding (for example '20 = Stopped, 40 = Starting, 60 = Running'), its latest value, when the collector first found the point and whether the pump still reports it.")]
     async fn describe_point(&self, Parameters(a): Parameters<DescribeArgs>) -> Result<CallToolResult, McpError> {
         self.run(move |r, tz, _| {
             let p = r.point(a.id)?.ok_or_else(|| anyhow::anyhow!("point {} does not exist", a.id))?;
@@ -153,6 +173,9 @@ impl NibeServer {
                 "point": p,
                 "latest_value": latest.and_then(|(_, raw)| raw).map(|raw| round(p.scale(raw))),
                 "value_last_changed": latest.map(|(t, _)| fmt_ts(t, tz)),
+                "first_seen": fmt_ts(p.first_seen_ms, tz),
+                "last_seen_in_catalogue": fmt_ts(p.last_seen_ms, tz),
+                "still_reported": Some(p.last_seen_ms) == r.last_catalog_ms()?,
             }))
         })
         .await

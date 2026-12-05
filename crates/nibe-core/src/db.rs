@@ -58,6 +58,22 @@ pub struct PointInfo {
     pub writable: bool,
     pub modbus_type: String,
     pub modbus_register: Option<i64>,
+    /// When the collector first found this point in the pump's catalogue (ms).
+    #[serde(skip)]
+    pub first_seen_ms: i64,
+    /// The last catalogue refresh that still contained this point (ms). Older than the newest
+    /// refresh means the pump no longer reports it, for example after a firmware update.
+    #[serde(skip)]
+    pub last_seen_ms: i64,
+}
+
+/// Extra filters for [`Reader::search_filtered`].
+#[derive(Debug, Clone, Default)]
+pub struct CatalogFilter {
+    /// Only points first seen at or after this time (ms).
+    pub first_seen_from_ms: Option<i64>,
+    /// Only points missing from the newest catalogue refresh.
+    pub gone_only: bool,
 }
 
 impl PointInfo {
@@ -306,10 +322,12 @@ fn row_to_info(r: &rusqlite::Row<'_>) -> rusqlite::Result<PointInfo> {
         writable: r.get::<_, i64>(6)? != 0,
         modbus_type: r.get(7)?,
         modbus_register: r.get(8)?,
+        first_seen_ms: r.get(9)?,
+        last_seen_ms: r.get(10)?,
     })
 }
 
-const INFO_COLS: &str = "id, title, description, unit, divisor, size, writable, modbus_type, modbus_reg";
+const INFO_COLS: &str = "id, title, description, unit, divisor, size, writable, modbus_type, modbus_reg, first_seen, last_seen";
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Self> {
@@ -341,6 +359,11 @@ impl Reader {
 
     /// Searches by title (all words must match, case-insensitive), id or unit.
     pub fn search(&self, query: Option<&str>, unit: Option<&str>, limit: usize) -> Result<Vec<PointInfo>> {
+        self.search_filtered(query, unit, &CatalogFilter::default(), limit)
+    }
+
+    /// Like [`Reader::search`], also filtering on when points appeared in or left the catalogue.
+    pub fn search_filtered(&self, query: Option<&str>, unit: Option<&str>, f: &CatalogFilter, limit: usize) -> Result<Vec<PointInfo>> {
         let mut sql = format!("SELECT {INFO_COLS} FROM points WHERE 1=1");
         let mut args: Vec<String> = Vec::new();
         if let Some(q) = query {
@@ -358,10 +381,21 @@ impl Reader {
             sql.push_str(&format!(" AND unit = ?{}", args.len() + 1));
             args.push(u.to_string());
         }
+        if let Some(t) = f.first_seen_from_ms {
+            sql.push_str(&format!(" AND first_seen >= {t}"));
+        }
+        if f.gone_only {
+            sql.push_str(" AND last_seen < (SELECT MAX(last_seen) FROM points)");
+        }
         sql.push_str(&format!(" ORDER BY id LIMIT {}", limit.min(500)));
         let mut st = self.conn.prepare(&sql)?;
         let rows = st.query_map(rusqlite::params_from_iter(args.iter()), row_to_info)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Time of the newest catalogue refresh (ms), if there is a catalogue.
+    pub fn last_catalog_ms(&self) -> Result<Option<i64>> {
+        Ok(self.conn.query_row("SELECT MAX(last_seen) FROM points", [], |r| r.get(0))?)
     }
 
     /// Latest sample of a point: (time of change, raw value).
