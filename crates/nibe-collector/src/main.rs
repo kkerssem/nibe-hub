@@ -5,7 +5,7 @@ mod tls;
 
 use anyhow::{anyhow, bail, Context, Result};
 use nibe_core::config::env;
-use nibe_core::api::{normalize_raw, parse_point_response, parse_points, ApiPoint};
+use nibe_core::api::{device_points, normalize_raw, parse_device, parse_point_response, parse_points, ApiPoint};
 use nibe_core::db::Store;
 use nibe_core::timeutil::now_ms;
 use std::collections::BTreeMap;
@@ -181,7 +181,13 @@ fn to_values(pts: &BTreeMap<i64, ApiPoint>) -> Vec<(i64, Option<i64>)> {
 
 /// One full poll. Returns the number of points, the number of changed values, and the ids
 /// the pump reported.
-async fn full_poll(client: &reqwest::Client, cfg: &Config, tx: &mpsc::Sender<Msg>, first: bool) -> Result<(usize, usize, Vec<i64>)> {
+async fn full_poll(
+    client: &reqwest::Client,
+    cfg: &Config,
+    tx: &mpsc::Sender<Msg>,
+    first: bool,
+    device_fails: &mut u32,
+) -> Result<(usize, usize, Vec<i64>)> {
     let t0 = Instant::now();
     let body = match get(client, cfg, "/points").await {
         Ok(b) => b,
@@ -202,10 +208,34 @@ async fn full_poll(client: &reqwest::Client, cfg: &Config, tx: &mpsc::Sender<Msg
     };
     let n = pts.len();
     let ids: Vec<i64> = pts.keys().copied().collect();
-    let values = to_values(&pts);
+    let mut values = to_values(&pts);
+    // The smart and aid modes come from the device endpoint, not from /points. If that request
+    // fails the point values are still stored; the modes then keep their last value.
+    match get(client, cfg, "").await.and_then(|b| parse_device(&b)) {
+        Ok(dev) => {
+            let (modes, unknown) = dev.values();
+            values.extend(modes);
+            if unknown.is_empty() {
+                *device_fails = 0;
+            } else {
+                *device_fails += 1;
+                if *device_fails == 1 || *device_fails % 60 == 0 {
+                    warn!("device info: unexpected {} ({}x); stored without a value", unknown.join(", "), *device_fails);
+                }
+            }
+        }
+        Err(e) => {
+            *device_fails += 1;
+            if *device_fails == 1 || *device_fails % 60 == 0 {
+                warn!("reading device info (smart/aid mode) failed ({}x): {e:#}", *device_fails);
+            }
+        }
+    }
     // the catalogue (titles, units, scale) only changes with a firmware update: refresh at startup and daily
     if first {
-        tx.send(Msg::Catalog(pts)).await.map_err(|_| anyhow!("writer has stopped"))?;
+        let mut catalog = pts;
+        catalog.extend(device_points());
+        tx.send(Msg::Catalog(catalog)).await.map_err(|_| anyhow!("writer has stopped"))?;
     }
     let (reply, rx) = oneshot::channel();
     let duration_ms = t0.elapsed().as_millis() as i64;
@@ -360,6 +390,7 @@ async fn main() -> Result<()> {
     let mut fast_task: Option<tokio::task::JoinHandle<()>> = None;
     let mut fast_checked = cfg.fast_ids.is_empty();
     let mut fails = 0u32;
+    let mut device_fails = 0u32;
     let mut last_catalog = Instant::now();
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
@@ -371,7 +402,7 @@ async fn main() -> Result<()> {
         }
         let refresh_catalog = first || last_catalog.elapsed() > Duration::from_secs(86_400);
         let result = tokio::select! {
-            r = full_poll(&client, &cfg, &tx, refresh_catalog) => r,
+            r = full_poll(&client, &cfg, &tx, refresh_catalog, &mut device_fails) => r,
             _ = &mut shutdown => { info!("stopping"); break; }
         };
         match result {

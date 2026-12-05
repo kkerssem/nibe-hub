@@ -1,6 +1,7 @@
 use anyhow::Result;
 use chrono_tz::Tz;
 use nibe_core::analysis;
+use nibe_core::api::{AID_MODE_ON, SMART_MODE_AWAY};
 use nibe_core::db::Reader;
 use nibe_core::series::{round, Agg};
 use nibe_core::timeutil::{fmt_ts, now_ms, parse_bucket, parse_time};
@@ -94,13 +95,23 @@ pub struct CopArgs {
 
 #[tool_router]
 impl NibeServer {
-    #[tool(description = "Health of the collector and the database: last successful poll, number of points and samples, database size, history range and the age of the newest data. Call this first when data looks stale.")]
+    #[tool(description = "Health of the collector and the database: last successful poll, number of points and samples, database size, history range and the age of the newest data. Also the pump's smart_mode (normal/away) and aid_mode (off/on, emergency operation without compressor) with the time they last changed. Call this first when data looks stale.")]
     async fn status(&self) -> Result<CallToolResult, McpError> {
         self.run(|r, tz, now| {
             let s = r.stats()?;
             let h = s.health();
             let age = h.last_ok_poll_age_secs(now);
             let healthy = h.is_healthy(now);
+            // the pump's smart and aid modes, stored as extra points -1 and -2
+            let mode = |id: i64, off: &str, on: &str| -> Result<Value> {
+                Ok(match r.latest(id)? {
+                    Some((t, raw)) => json!({
+                        "value": match raw { Some(0) => Value::from(off), Some(1) => Value::from(on), _ => Value::Null },
+                        "since": fmt_ts(t, tz),
+                    }),
+                    None => Value::Null,
+                })
+            };
             Ok(json!({
                 "healthy": healthy,
                 "timezone": tz.name(),
@@ -114,6 +125,8 @@ impl NibeServer {
                 "samples": s.samples,
                 "history_from": s.first_sample_ms.map(|t| fmt_ts(t, tz)),
                 "db_megabytes": (s.db_bytes as f64 / 1_048_576.0 * 10.0).round() / 10.0,
+                "smart_mode": mode(SMART_MODE_AWAY, "normal", "away")?,
+                "aid_mode": mode(AID_MODE_ON, "off", "on")?,
             }))
         })
         .await
@@ -204,6 +217,6 @@ impl NibeServer {
 #[tool_handler(
     name = "nibe-history",
     version = "0.1.0",
-    instructions = "Read-only history of a NIBE S735C-7 exhaust-air heat pump, collected every minute from its local REST API. Workflow: call `status` to check data freshness, `list_points`/`describe_point` to find point ids, `current` for latest values, `series` for history (time-weighted aggregation per bucket) and `cop` for efficiency per hour/day. Values are already scaled to their unit (the catalogue's divisor has been applied). The store only keeps value changes, so a flat line is a value that did not change, and gaps appear as a coverage below 1 rather than as invented data. Useful points: 4 outdoor temperature BT1, 22 exhaust air BT20 (the heat source), 23 air after the evaporator BT21, 1801 compressor power in W, 22130 total unit power in W, 1799 compressor frequency in Hz, 5205 real air flow in m3/h, 5952 fan speed in percent, 781 degree minutes, 1973 compressor status (1 = on)."
+    instructions = "Read-only history of a NIBE S735C-7 exhaust-air heat pump, collected every minute from its local REST API. Workflow: call `status` to check data freshness, `list_points`/`describe_point` to find point ids, `current` for latest values, `series` for history (time-weighted aggregation per bucket) and `cop` for efficiency per hour/day. Values are already scaled to their unit (the catalogue's divisor has been applied). The store only keeps value changes, so a flat line is a value that did not change, and gaps appear as a coverage below 1 rather than as invented data. Useful points: 4 outdoor temperature BT1, 22 exhaust air BT20 (the heat source), 23 air after the evaporator BT21, 1801 compressor power in W, 22130 total unit power in W, 1799 compressor frequency in Hz, 5205 real air flow in m3/h, 5952 fan speed in percent, 781 degree minutes, 1973 compressor status (1 = on). Two extra points with negative ids are not NIBE data points but the pump's device modes, usable in `current` and `series` like any point: -1 smart mode away (1 = away, 0 = normal) and -2 aid mode (1 = on: emergency operation, compressor off). Check them when temperatures or power use look unusual."
 )]
 impl ServerHandler for NibeServer {}
