@@ -112,6 +112,93 @@ pub fn parse_point_response(body: &[u8]) -> Result<Vec<ApiPoint>> {
     Ok(out)
 }
 
+/// The modes from `GET /api/v1/devices/{n}`. They are not data points, so the collector
+/// stores them as the extra points [`SMART_MODE_AWAY`] and [`AID_MODE_ON`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApiDevice {
+    #[serde(rename = "smartMode", default)]
+    pub smart_mode: Option<String>,
+    #[serde(rename = "aidMode", default)]
+    pub aid_mode: Option<String>,
+}
+
+/// Extra point: 1 while the pump's smart mode is "away", 0 for "normal".
+pub const SMART_MODE_AWAY: i64 = -1;
+/// Extra point: 1 while aid mode (emergency operation) is on, 0 when off.
+pub const AID_MODE_ON: i64 = -2;
+
+/// Parses the response of `GET /api/v1/devices/{n}`.
+pub fn parse_device(body: &[u8]) -> Result<ApiDevice> {
+    Ok(serde_json::from_slice(body)?)
+}
+
+impl ApiDevice {
+    /// The two modes as values for [`SMART_MODE_AWAY`] and [`AID_MODE_ON`], plus a note for
+    /// every mode that is missing or has a value not known here. Such a mode is stored as
+    /// `None`, so it never keeps showing an outdated "normal" or "off".
+    pub fn values(&self) -> (Vec<(i64, Option<i64>)>, Vec<String>) {
+        let mut values = Vec::new();
+        let mut unknown = Vec::new();
+        for (id, name, v, off, on) in [
+            (SMART_MODE_AWAY, "smartMode", &self.smart_mode, "normal", "away"),
+            (AID_MODE_ON, "aidMode", &self.aid_mode, "off", "on"),
+        ] {
+            let raw = match v.as_deref() {
+                Some(s) if s == off => Some(0),
+                Some(s) if s == on => Some(1),
+                Some(s) => {
+                    unknown.push(format!("{name}={s:?}"));
+                    None
+                }
+                None => {
+                    unknown.push(format!("{name} missing"));
+                    None
+                }
+            };
+            values.push((id, raw));
+        }
+        (values, unknown)
+    }
+}
+
+/// Catalogue entries for the extra points, so they can be listed, described and queried
+/// like the pump's own points.
+pub fn device_points() -> BTreeMap<i64, ApiPoint> {
+    let point = |id: i64, title: &str, description: &str| ApiPoint {
+        title: title.to_string(),
+        description: description.to_string(),
+        metadata: ApiMeta {
+            variable_id: id,
+            variable_type: "integer".into(),
+            variable_size: "u8".into(),
+            unit: String::new(),
+            modbus_register_type: String::new(),
+            modbus_register_id: None,
+            is_writable: false,
+            divisor: 1,
+        },
+        value: ApiValue { variable_id: id, is_ok: true, integer_value: 0 },
+    };
+    BTreeMap::from([
+        (
+            SMART_MODE_AWAY,
+            point(
+                SMART_MODE_AWAY,
+                "Smart mode away (device info)",
+                "Not a NIBE data point: smartMode from GET /api/v1/devices/{n}. 0 = normal, 1 = away (heating and hot water at their away settings).",
+            ),
+        ),
+        (
+            AID_MODE_ON,
+            point(
+                AID_MODE_ON,
+                "Aid mode (device info)",
+                "Not a NIBE data point: aidMode from GET /api/v1/devices/{n}. 0 = off, 1 = on (emergency operation: compressor off, heat from the additional heater only).",
+            ),
+        ),
+    ])
+}
+
 /// Removes the soft hyphens (U+00AD) that the API includes in titles.
 pub fn clean_title(s: &str) -> String {
     s.chars().filter(|c| *c != '\u{00ad}').collect()
@@ -131,6 +218,27 @@ mod tests {
         let p = &pts[0];
         assert_eq!((p.metadata.variable_id, p.raw()), (1801, Some(372)));
         assert_eq!(clean_title(&p.title), "Compressor power input");
+    }
+
+    /// Verbatim response of `GET /api/v1/devices/0` from an S735C-7 (firmware 4.14.6).
+    const DEVICE_0: &str = r#"{"product":{"serialNumber":"00000000000000","name":"","manufacturer":"NIBE","firmwareId":"nibe-n"},"deviceIndex":0,"aidMode":"off","smartMode":"normal"}"#;
+
+    #[test]
+    fn device_modes_become_extra_points() {
+        let d = parse_device(DEVICE_0.as_bytes()).unwrap();
+        assert_eq!(d.values(), (vec![(SMART_MODE_AWAY, Some(0)), (AID_MODE_ON, Some(0))], vec![]));
+        let d = parse_device(br#"{"aidMode":"on","smartMode":"away"}"#).unwrap();
+        assert_eq!(d.values().0, vec![(SMART_MODE_AWAY, Some(1)), (AID_MODE_ON, Some(1))]);
+        // an unknown or missing mode is stored without a value, the other one is kept
+        let d = parse_device(br#"{"smartMode":"vacation"}"#).unwrap();
+        assert_eq!(
+            d.values(),
+            (vec![(SMART_MODE_AWAY, None), (AID_MODE_ON, None)], vec!["smartMode=\"vacation\"".to_string(), "aidMode missing".to_string()])
+        );
+        let d = parse_device(br#"{"aidMode":"on","smartMode":"party"}"#).unwrap();
+        assert_eq!(d.values().0, vec![(SMART_MODE_AWAY, None), (AID_MODE_ON, Some(1))]);
+        // the catalogue entries can never collide with the pump's own (positive) ids
+        assert!(device_points().keys().all(|id| *id < 0));
     }
 
     #[test]

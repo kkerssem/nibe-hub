@@ -9,7 +9,8 @@ NIBE :8443 --GET /points every 60 s--> nibe-collector --(changes only)--> nibe.d
 ```
 
 - **Collector**: the single writer, and it only sends GET requests to the pump. It stores a value only when it changes (around 1000 points, at intervals of 1 s to 1 min). The sensor sentinel -32768 (s16) is stored as NULL. Every successful poll is logged, so a gap in the data is never mistaken for a flat line.
-- **MCP server** (rmcp 3.10, streamable HTTP): `status`, `list_points`, `describe_point`, `current`, `series`, `cop`. Aggregation is time-weighted; `coverage` shows how much of each bucket was actually measured.
+- **Device modes**: with every full poll the collector also reads `GET /api/v1/devices/{n}` and stores the pump's `smartMode` and `aidMode` as two extra points with negative ids, which can't collide with NIBE's: **-1** smart mode away (0 = normal, 1 = away) and **-2** aid mode (0 = off, 1 = on, emergency operation without the compressor). An unknown or missing mode is stored as NULL. If that request fails, the point values are still stored and the modes keep their last value.
+- **MCP server** (rmcp 3.10, streamable HTTP): `status`, `list_points`, `describe_point`, `current`, `series`, `cop`. Aggregation is time-weighted; `coverage` shows how much of each bucket was actually measured. `status` also shows both device modes in words, with the time they last changed.
 - Nothing is ever written to the pump, and the MCP server opens the database read-only.
 
 ## Building (arm64 image)
