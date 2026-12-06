@@ -1,6 +1,7 @@
 //! Read-only MCP server on top of the NIBE collector's SQLite history.
 
 mod tools;
+mod web;
 
 use anyhow::{Context, Result};
 use axum::{
@@ -22,9 +23,10 @@ use nibe_core::config::env;
 use tools::NibeServer;
 use tracing::{info, warn};
 
+/// Accepted bearer tokens; empty means no authentication (MCP_ALLOW_NO_AUTH).
 #[derive(Clone)]
 struct Auth {
-    token: Option<Arc<String>>,
+    tokens: Vec<Arc<String>>,
 }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -35,14 +37,15 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 async fn require_token(State(auth): State<Auth>, req: Request, next: Next) -> Response {
-    if let Some(token) = &auth.token {
-        let ok = req
+    if !auth.tokens.is_empty() {
+        let given = req
             .headers()
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .map(|t| ct_eq(t.trim().as_bytes(), token.as_bytes()))
-            .unwrap_or(false);
+            .map(|t| t.trim().as_bytes().to_vec());
+        // compare with every token, so the time taken doesn't tell which one matched
+        let ok = given.map(|g| auth.tokens.iter().fold(false, |acc, t| ct_eq(&g, t.as_bytes()) | acc)).unwrap_or(false);
         if !ok {
             return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], "unauthorized").into_response();
         }
@@ -184,6 +187,8 @@ async fn main() -> Result<()> {
         Err(e) => warn!("database not available yet: {e:#}"),
     }
 
+    let dashboard_token = env("MCP_DASHBOARD_TOKEN");
+    let web = web::Web::new(db_path.clone(), tz);
     let server = NibeServer::new(db_path, tz);
     let mut cfg = StreamableHttpServerConfig::default();
     // Host validation against DNS rebinding. Behind a router/reverse proxy the Host header is
@@ -205,10 +210,20 @@ async fn main() -> Result<()> {
     let service = StreamableHttpService::new(move || Ok(server.clone()), LocalSessionManager::default().into(), cfg);
 
     let has_token = token.is_some();
-    let auth = Auth { token: token.map(Arc::new) };
-    let app = Router::new()
+    let mcp_auth = Auth { tokens: token.iter().cloned().map(Arc::new).collect() };
+    // the dashboard API also takes MCP_DASHBOARD_TOKEN, so a browser never needs the MCP token
+    let mut api_auth = mcp_auth.clone();
+    if token.is_some() {
+        api_auth.tokens.extend(dashboard_token.map(Arc::new));
+    }
+    let mcp = Router::new()
         .nest_service("/mcp", service)
-        .layer(middleware::from_fn_with_state(auth, require_token))
+        .layer(middleware::from_fn_with_state(mcp_auth, require_token));
+    let api = web::api_router(web).layer(middleware::from_fn_with_state(api_auth, require_token));
+    let app = Router::new()
+        .merge(mcp)
+        .merge(api)
+        .merge(web::page_router())
         .route("/healthz", get(|| async { "ok" }));
 
     // Stop on SIGINT or SIGTERM. Open MCP streams (SSE) would keep a graceful shutdown waiting

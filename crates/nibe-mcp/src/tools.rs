@@ -2,7 +2,7 @@ use anyhow::Result;
 use chrono_tz::Tz;
 use nibe_core::analysis;
 use nibe_core::api::{AID_MODE_ON, SMART_MODE_AWAY};
-use nibe_core::db::{CatalogFilter, Reader};
+use nibe_core::db::{CatalogFilter, PointInfo, Reader};
 use nibe_core::series::{round, Agg};
 use nibe_core::timeutil::{fmt_ts, now_ms, parse_bucket, parse_time};
 use rmcp::{
@@ -43,6 +43,57 @@ impl NibeServer {
             Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e:#}"))]),
         })
     }
+}
+
+/// The `status` tool's answer; also served at `/api/status`.
+pub fn status_json(r: &Reader, tz: Tz, now: i64) -> Result<Value> {
+    let s = r.stats()?;
+    let h = s.health();
+    let age = h.last_ok_poll_age_secs(now);
+    let healthy = h.is_healthy(now);
+    // the pump's smart and aid modes, stored as extra points -1 and -2
+    let mode = |id: i64, off: &str, on: &str| -> Result<Value> {
+        Ok(match r.latest(id)? {
+            Some((t, raw)) => json!({
+                "value": match raw { Some(0) => Value::from(off), Some(1) => Value::from(on), _ => Value::Null },
+                "since": fmt_ts(t, tz),
+            }),
+            None => Value::Null,
+        })
+    };
+    Ok(json!({
+        "healthy": healthy,
+        "timezone": tz.name(),
+        "now": fmt_ts(now, tz),
+        "last_ok_poll": s.last_ok_poll_ms.map(|t| fmt_ts(t, tz)),
+        "last_ok_poll_age_secs": age,
+        "last_poll_ok": s.last_poll_ok,
+        "last_poll_error": s.last_poll_error,
+        "poll_interval_secs": s.poll_interval_secs,
+        "points": s.points,
+        "samples": s.samples,
+        "history_from": s.first_sample_ms.map(|t| fmt_ts(t, tz)),
+        "db_megabytes": (s.db_bytes as f64 / 1_048_576.0 * 10.0).round() / 10.0,
+        "smart_mode": mode(SMART_MODE_AWAY, "normal", "away")?,
+        "aid_mode": mode(AID_MODE_ON, "off", "on")?,
+    }))
+}
+
+/// Latest values of the given points; the `current` tool's answer, also served at `/api/current`.
+pub fn current_json(r: &Reader, tz: Tz, infos: &[PointInfo]) -> Result<Value> {
+    let last_ok_poll = r.last_ok_poll_ms()?;
+    let values: Vec<Value> = infos
+        .iter()
+        .map(|p| {
+            let l = r.latest(p.id).ok().flatten();
+            json!({
+                "id": p.id, "title": p.title, "unit": p.unit,
+                "value": l.and_then(|(_, raw)| raw).map(|raw| round(p.scale(raw))),
+                "since": l.map(|(t, _)| fmt_ts(t, tz)),
+            })
+        })
+        .collect();
+    Ok(json!({"data_as_of": last_ok_poll.map(|t| fmt_ts(t, tz)), "values": values}))
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -101,39 +152,7 @@ pub struct CopArgs {
 impl NibeServer {
     #[tool(description = "Health of the collector and the database: last successful poll, number of points and samples, database size, history range and the age of the newest data. Also the pump's smart_mode (normal/away) and aid_mode (off/on, emergency operation without compressor) with the time they last changed. Call this first when data looks stale.")]
     async fn status(&self) -> Result<CallToolResult, McpError> {
-        self.run(|r, tz, now| {
-            let s = r.stats()?;
-            let h = s.health();
-            let age = h.last_ok_poll_age_secs(now);
-            let healthy = h.is_healthy(now);
-            // the pump's smart and aid modes, stored as extra points -1 and -2
-            let mode = |id: i64, off: &str, on: &str| -> Result<Value> {
-                Ok(match r.latest(id)? {
-                    Some((t, raw)) => json!({
-                        "value": match raw { Some(0) => Value::from(off), Some(1) => Value::from(on), _ => Value::Null },
-                        "since": fmt_ts(t, tz),
-                    }),
-                    None => Value::Null,
-                })
-            };
-            Ok(json!({
-                "healthy": healthy,
-                "timezone": tz.name(),
-                "now": fmt_ts(now, tz),
-                "last_ok_poll": s.last_ok_poll_ms.map(|t| fmt_ts(t, tz)),
-                "last_ok_poll_age_secs": age,
-                "last_poll_ok": s.last_poll_ok,
-                "last_poll_error": s.last_poll_error,
-                "poll_interval_secs": s.poll_interval_secs,
-                "points": s.points,
-                "samples": s.samples,
-                "history_from": s.first_sample_ms.map(|t| fmt_ts(t, tz)),
-                "db_megabytes": (s.db_bytes as f64 / 1_048_576.0 * 10.0).round() / 10.0,
-                "smart_mode": mode(SMART_MODE_AWAY, "normal", "away")?,
-                "aid_mode": mode(AID_MODE_ON, "off", "on")?,
-            }))
-        })
-        .await
+        self.run(status_json).await
     }
 
     #[tool(description = "Search the catalogue of NIBE data points by title words, unit or id. Returns id, title, unit, scale divisor, whether the point is writable on the heat pump (this server never writes), the Modbus register and first_seen (when the collector first found the point). Use `new_since` to find points a firmware update added and `gone` for points the pump no longer reports (they keep their history and show last_seen). The catalogue is refreshed when the collector starts and daily, so a firmware change shows up within a day.")]
@@ -196,19 +215,7 @@ impl NibeServer {
                 (_, Some(q)) => r.search(Some(&q), None, 40)?,
                 _ => anyhow::bail!("give `ids` or `search`"),
             };
-            let last_ok_poll = r.last_ok_poll_ms()?;
-            let values: Vec<Value> = infos
-                .iter()
-                .map(|p| {
-                    let l = r.latest(p.id).ok().flatten();
-                    json!({
-                        "id": p.id, "title": p.title, "unit": p.unit,
-                        "value": l.and_then(|(_, raw)| raw).map(|raw| round(p.scale(raw))),
-                        "since": l.map(|(t, _)| fmt_ts(t, tz)),
-                    })
-                })
-                .collect();
-            Ok(json!({"data_as_of": last_ok_poll.map(|t| fmt_ts(t, tz)), "values": values}))
+            current_json(r, tz, &infos)
         })
         .await
     }

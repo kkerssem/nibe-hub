@@ -12,6 +12,7 @@ NIBE :8443 --GET /points every 60 s--> nibe-collector --(changes only)--> nibe.d
 - **Device modes**: with every full poll the collector also reads `GET /api/v1/devices/{n}` and stores the pump's `smartMode` and `aidMode` as two extra points with negative ids, which can't collide with NIBE's: **-1** smart mode away (0 = normal, 1 = away) and **-2** aid mode (0 = off, 1 = on, emergency operation without the compressor). An unknown or missing mode is stored as NULL. If that request fails, the point values are still stored and the modes keep their last value.
 - **MCP server** (rmcp 3.10, streamable HTTP): `status`, `list_points`, `describe_point`, `current`, `series`, `cop`. Aggregation is time-weighted; `coverage` shows how much of each bucket was actually measured. `status` also shows both device modes in words, with the time they last changed. `list_points` shows when each point first appeared; `new_since` and `gone` list the points a firmware update added or removed (the catalogue is refreshed at collector start and daily).
 - Nothing is ever written to the pump, and the MCP server opens the database read-only.
+- **Web dashboard**: the MCP server also serves an English dashboard at `/` (same port and certificate as `/mcp`). See [Web dashboard](#web-dashboard).
 
 ## Building (arm64 image)
 
@@ -307,7 +308,24 @@ In `~/Library/Application Support/Claude/claude_desktop_config.json`, under `mcp
 
 Restart Claude Desktop (Cmd-Q) to load it. Away from home, the server is only reachable over a VPN into its network.
 
-A self-refreshing dashboard artifact needs HTTPS on port 443 with a publicly trusted certificate (a reverse proxy or tunnel); that is not built in here.
+A self-refreshing dashboard artifact needs HTTPS on port 443 with a publicly trusted certificate (a reverse proxy or tunnel); that is not built in here. The built-in [web dashboard](#web-dashboard) needs neither.
+
+## Web dashboard
+
+`nibe-mcp` serves a dashboard at `https://<app-ip>/` (or `http://127.0.0.1:8080/` for the local container), next to `/mcp`. It reads the same database and shows only NIBE data:
+
+- **Overview**: live values, alerts (alarm, additional heater, discharge temperature, compressor limiting, airflow reduction after defrost, starts per day, aid and away mode), electricity today/this week/month/year, and a summary of the selected period.
+- **Heat pump**: a diagram of the unit with the current values.
+- **Efficiency**: COP per hour, day or week from the pump's hourly energy log, split into heating and hot water; COP and heat balance now; daily electricity against outdoor temperature.
+- **Defrost**: extract air (BT21) and airflow reduction with the defrosts, defrosts per day, and every defrost with its frost load and reduction.
+- **Health**: discharge, suction gas, inverter and current per period, compressor starts and run hours, and the compressor stops (forced, satisfied, hot water, defrost).
+- **Trends**: temperatures, supply against calculated supply, degree minutes, compressor frequency and power.
+
+Pick a period with **1 day**, **1 week**, **1 month** or **1 year**, or set a start and end date. Charts and tables pick their resolution from the length of the period (5 minutes for a day up to a day per point for a year), and the period and tab are kept in the URL, so a view can be bookmarked. Live values refresh every minute, a period that ends now every 5 minutes.
+
+The page holds no data and loads without a token; its read-only JSON endpoints (`/api/status`, `/api/current`, `/api/series`, `/api/cop`, `/api/energy`, `/api/events`) need a bearer token. The page asks for it once and keeps it in the browser's local storage. Use `MCP_DASHBOARD_TOKEN` for this: it opens only `/api`, not `/mcp`, so the browser never holds the token Claude uses. `MCP_TOKEN` is accepted too. Without TLS the token crosses the network in the clear, as for `/mcp`.
+
+The browser has to trust the server certificate: import `cert.pem` (see [HTTPS for the MCP server](#https-for-the-mcp-server)) into the keychain of each device and mark it trusted, or accept the warning once. The page loads nothing from the internet.
 
 ## Configuration
 
@@ -323,6 +341,7 @@ A self-refreshing dashboard artifact needs HTTPS on port 443 with a publicly tru
 | `LOG_TIMESTAMPS` | true | `false` leaves the timestamp out of each log line, for a runtime that adds its own (the app sets it for RouterOS) |
 | `NO_COLOR` | | any value turns log colours off; they are only used when the output is a terminal anyway |
 | `MCP_TOKEN` | | required, or `MCP_ALLOW_NO_AUTH=true` |
+| `MCP_DASHBOARD_TOKEN` | | optional second token that opens only the dashboard's `/api` |
 | `MCP_TLS_CERT`, `MCP_TLS_KEY` | | PEM files; both set means HTTPS |
 | `MCP_BIND`, `MCP_ALLOWED_HOSTS`, `TZ_NAME` | 0.0.0.0:8080, off once a token is set, Europe/Amsterdam | |
 

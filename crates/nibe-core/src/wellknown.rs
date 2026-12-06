@@ -22,3 +22,19 @@ pub const HEATING_COMPRESSOR_ONLY_KWH: i64 = 27378;
 pub const HOTWATER_COMPRESSOR_ONLY_KWH: i64 = 27379;
 pub const HEATING_INCL_ADDITIONAL_KWH: i64 = 27382;
 pub const HOTWATER_INCL_ADDITIONAL_KWH: i64 = 27383;
+
+// used by the web dashboard
+pub const SUPPLY_BT2: i64 = 8; // supply line to the heating system
+pub const CALCULATED_SUPPLY: i64 = 1708;
+pub const DISCHARGE_BT14: i64 = 16;
+pub const SUCTION_BT17: i64 = 19;
+pub const DEFROST_ACTIVE: i64 = 3126; // 1 = defrosting
+pub const OPERATING_MODE: i64 = 1965; // 120/140/160 = defrost
+pub const AIRFLOW_REDUCTION: i64 = 1791; // % less air through the evaporator because of ice
+pub const REVERSING_VALVE: i64 = 2002; // 1 = hot water
+pub const LOG_PRODUCED_HEATING_KWH: i64 = 25154;
+pub const LOG_PRODUCED_HOTWATER_KWH: i64 = 25155;
+pub const LOG_USED_HEATING_KWH: i64 = 25158;
+pub const LOG_USED_HOTWATER_KWH: i64 = 25159;
+pub const LOG_USED_ADD_HEATING_KWH: i64 = 25162;
+pub const LOG_USED_ADD_HOTWATER_KWH: i64 = 25163;
