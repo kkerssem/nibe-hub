@@ -4,6 +4,7 @@
 pub mod analysis;
 pub mod api;
 pub mod config;
+pub mod dashboard;
 pub mod db;
 pub mod logging;
 pub mod series;

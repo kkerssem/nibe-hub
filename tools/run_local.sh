@@ -84,7 +84,7 @@ up)
         kill "$pid" 2>/dev/null || true
         exit 1
     fi
-    echo "collector running in '$NAME'; MCP on http://$PORT/mcp"
+    echo "collector running in '$NAME'; MCP on http://$PORT/mcp, dashboard on http://$PORT/"
     ;;
 down)
     if exists; then

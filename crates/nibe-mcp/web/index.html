@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>NIBE heat pump</title>
+<style>
+:root{
+  --bg:#f7f6f3;--panel:#fff;--fg:#1f1e1c;--muted:#6b6862;--line:#e4e1da;--grid:#ecebe6;--ref:#9a968e;
+  --c1:#2f6fd0;--c2:#d9822b;--c3:#2e9e6b;--c4:#b0478f;--c5:#7a6cd1;--c6:#8a8478;
+  --ok:#2e9e6b;--warn:#d9a12b;--bad:#d4483b;--band:#d9822b;
+  --tip:#fff;--shadow:0 4px 16px rgba(0,0,0,.12);
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#191917;--panel:#232321;--fg:#ecebe7;--muted:#a19d95;--line:#383733;--grid:#2e2d2a;--ref:#77736b;
+  --c1:#6ea2f0;--c2:#f0a356;--c3:#5cc596;--c4:#da7ab9;--c5:#a499ef;--c6:#a8a397;
+  --tip:#2c2c29;--shadow:0 4px 16px rgba(0,0,0,.5);
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 var(--font)}
+main{max-width:1040px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:18px}
+h1{font-size:26px;font-weight:600;margin:0}
+h2{font-size:17px;font-weight:600;margin:0 0 10px}
+h3{font-size:15px;font-weight:600;margin:18px 0 8px}
+p{margin:0}
+.muted,.note{color:var(--muted)}
+.note{font-size:13px;margin-top:8px}
+.txt{color:var(--muted);margin-bottom:12px}
+.txt b,.lead b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.lead{color:var(--muted);margin-top:4px}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.pill i{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+.pill.bad i{background:var(--bad)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tile .k{font-size:13px;color:var(--muted)}
+.tile .v{font-size:26px;line-height:1.2;margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .v.s{font-size:20px}
+.tile .u{font-size:13px;color:var(--muted);margin-left:3px}
+.rangebar{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;border-bottom:1px solid var(--line)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{appearance:none;border:0;background:var(--panel);color:var(--fg);font:inherit;font-size:14px;padding:6px 12px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--fg);color:var(--bg)}
+.dates{display:inline-flex;gap:6px;align-items:center;font-size:14px;color:var(--muted)}
+input[type=date],input[type=password]{font:inherit;font-size:14px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg)}
+.btn{appearance:none;font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);cursor:pointer}
+.btn.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.rangeinfo{font-size:13px;color:var(--muted)}
+.tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+.tab{appearance:none;background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;font:inherit;color:var(--muted);cursor:pointer;white-space:nowrap;margin-bottom:-1px}
+.tab.on{color:var(--fg);border-bottom-color:var(--fg);font-weight:600}
+.panel{display:flex;flex-direction:column;gap:18px}
+.panel[hidden]{display:none}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-size:12px;font-weight:600;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.r{text-align:right}
+.chart{position:relative;min-height:60px}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart svg text{font:11px var(--font);fill:var(--muted)}
+.leg{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:6px;font-size:13px;color:var(--muted)}
+.leg i,.tip i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.tip{position:absolute;pointer-events:none;background:var(--tip);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:6px;padding:6px 9px;font-size:12px;white-space:nowrap;z-index:3;display:none}
+.tip div:first-child{font-weight:600}
+.empty{color:var(--muted);font-size:14px;padding:20px 0}
+.alerts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.alerts li{padding-left:16px;position:relative}
+.alerts li::before{content:'';position:absolute;left:0;top:.5em;width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.alerts li.ok::before{background:var(--ok)}
+.alerts li.bad::before{background:var(--bad)}
+.schema{overflow-x:auto}
+.schema svg{min-width:620px}
+.schema text{font-family:var(--font)}
+.loading{opacity:.55;transition:opacity .2s}
+.err{color:var(--bad);font-size:14px}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--fg);max-width:420px;box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog form{display:flex;flex-direction:column;gap:12px}
+@media print{.rangebar,.tabs{display:none}.panel[hidden]{display:flex}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div>
+    <h1>NIBE heat pump</h1>
+    <p class="lead" id="lead">Loading…</p>
+  </div>
+  <span class="pill" id="health"><i></i><span>—</span></span>
+</header>
+
+<div class="rangebar" role="group" aria-label="Time period">
+  <div class="seg" id="presets">
+    <button data-p="1d">1 day</button><button data-p="1w">1 week</button><button data-p="1m">1 month</button><button data-p="1y">1 year</button>
+  </div>
+  <form class="dates" id="custom">
+    <label>From <input type="date" id="from" required></label>
+    <label>to <input type="date" id="to" required></label>
+    <button class="btn" type="submit">Apply</button>
+  </form>
+  <span class="rangeinfo" id="rangeinfo"></span>
+</div>
+
+<nav class="tabs" role="tablist" id="tabs">
+  <button class="tab" role="tab" data-tab="overview">Overview</button>
+  <button class="tab" role="tab" data-tab="heatpump">Heat pump</button>
+  <button class="tab" role="tab" data-tab="efficiency">Efficiency</button>
+  <button class="tab" role="tab" data-tab="defrost">Defrost</button>
+  <button class="tab" role="tab" data-tab="health">Health</button>
+  <button class="tab" role="tab" data-tab="trends">Trends</button>
+</nav>
+
+<!-- ============ OVERVIEW ============ -->
+<section class="panel" data-tab="overview" hidden>
+  <div class="tiles">
+    <div class="card tile"><div class="k">Outdoor (BT1)</div><div class="v"><span data-live="4" data-dec="1"></span><span class="u">°C</span></div></div>
+    <div class="card tile"><div class="k">Heat pump power now</div><div class="v"><span data-live="22130" data-dec="2" data-scale="0.001"></span><span class="u">kW</span></div></div>
+    <div class="card tile"><div class="k">Compressor</div><div class="v s"><span id="compState">—</span></div></div>
+    <div class="card tile"><div class="k">Hot water top (BT7)</div><div class="v"><span data-live="11" data-dec="1"></span><span class="u">°C</span></div></div>
+    <div class="card tile"><div class="k">Degree minutes</div><div class="v"><span data-live="781" data-dec="0"></span></div></div>
+    <div class="card tile"><div class="k">Compressor starts today</div><div class="v"><span id="startsToday">—</span></div></div>
+  </div>
+  <p class="muted" id="energyTotals">Electricity used by the heat pump: —</p>
+  <section class="card">
+    <h2>Alerts</h2>
+    <ul class="alerts" id="alerts"><li>Loading…</li></ul>
+    <p class="note">Last alarm number in the pump's memory: <b data-live="3375" data-dec="0"></b>. It can be an old alarm; the pump's point list doesn't say what the number means.</p>
+  </section>
+  <section class="card">
+    <h2>Selected period</h2>
+    <div class="tiles" id="periodTiles"></div>
+    <h3>Electricity per <span data-bucket-name="coarse">day</span> (kWh)</h3>
+    <div class="chart" id="ovEnergy"></div>
+    <p class="note">From the pump's hourly energy log: electricity used for heating and for hot water, including the additional heater. A faded bar is a period that is still running.</p>
+  </section>
+</section>
+
+<!-- ============ HEAT PUMP ============ -->
+<section class="panel" data-tab="heatpump" hidden>
+  <section class="card">
+    <h2>Diagram with current values</h2>
+    <p class="txt">The compressor is <b id="compState2">—</b> at <b data-live="1799" data-dec="0"></b> Hz and the reversing valve is set to <b id="valveState">—</b>.</p>
+    <div class="schema" id="schema"></div>
+    <p class="note">At the top, exhaust air from the house passes the evaporator and the fan and leaves the building. The refrigerant takes up heat in the evaporator, the compressor raises its temperature and the condenser passes the heat to the heating water. That water goes through the reversing valve QN10 to the heating system or the hot water tank and returns through pump GP1. The side the valve is set to is drawn solid.</p>
+  </section>
+  <section>
+    <h2>Heat pump and ventilation</h2>
+    <div class="tiles">
+      <div class="card tile"><div class="k">Supply (BT2)</div><div class="v s"><span data-live="8" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Calculated supply</div><div class="v s"><span data-live="1708" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Return (BT3)</div><div class="v s"><span data-live="2547" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Supply − return</div><div class="v s"><span id="deltaT">—</span><span class="u">K</span></div></div>
+      <div class="card tile"><div class="k">Heat pump flow (BT12)</div><div class="v s"><span data-live="15" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Hot water charging (BT6)</div><div class="v s"><span data-live="12" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Exhaust air (BT20)</div><div class="v s"><span data-live="22" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Extract air (BT21)</div><div class="v s"><span data-live="23" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Exhaust fan</div><div class="v s"><span data-live="5952" data-dec="0"></span><span class="u">%</span></div></div>
+      <div class="card tile"><div class="k">Compressor frequency</div><div class="v s"><span data-live="1799" data-dec="0"></span><span class="u">Hz</span></div></div>
+      <div class="card tile"><div class="k">Flow (BF1)</div><div class="v s"><span data-live="58" data-dec="1"></span><span class="u">l/min</span></div></div>
+      <div class="card tile"><div class="k">Degree minutes</div><div class="v s"><span data-live="781" data-dec="0"></span></div></div>
+    </div>
+  </section>
+</section>
+
+<!-- ============ EFFICIENCY ============ -->
+<section class="panel" data-tab="efficiency" hidden>
+  <section class="card">
+    <h2>COP per <span data-bucket-name="coarse">day</span>, heating and hot water</h2>
+    <p class="txt" id="copSummary">—</p>
+    <div class="chart" id="copChart"></div>
+    <div class="scroll"><table><thead><tr><th>Period</th><th class="r">Outdoor (°C)</th><th class="r">Heat, heating (kWh)</th><th class="r">Heat, hot water (kWh)</th><th class="r">Electricity (kWh)</th><th class="r">COP</th><th class="r">COP heating</th><th class="r">COP hot water</th></tr></thead><tbody id="copBody"></tbody></table></div>
+    <p class="note">All figures come from the pump's hourly energy log: heat produced and electricity used, separately for heating and hot water. The electricity is the whole unit, including fan and pumps. A dash means too little energy in that period for a meaningful COP (hot water: less than 0.3 kWh used). The heat is the pump's own estimate (flow × temperature difference), not an independent heat meter.</p>
+  </section>
+  <section class="card">
+    <h2>Efficiency now</h2>
+    <div class="tiles">
+      <div class="card tile"><div class="k">COP now (estimate)</div><div class="v s"><span id="copNow">—</span></div></div>
+      <div class="card tile"><div class="k">Heat output now</div><div class="v s"><span id="heatNow">—</span><span class="u">kW</span></div></div>
+      <div class="card tile"><div class="k">Compressor / whole unit</div><div class="v s"><span data-live="1801" data-dec="0"></span><span class="u">/</span> <span data-live="22130" data-dec="0"></span><span class="u">W</span></div></div>
+      <div class="card tile"><div class="k">Exhaust airflow now</div><div class="v s"><span id="airNow">—</span><span class="u">m³/h</span></div></div>
+    </div>
+    <p class="note">The COP now is a snapshot: heat to the water from flow (BF1) × the difference between flow (BT12) and return (BT3), divided by the power of the whole unit. That temperature difference is only a few degrees, so half a degree of sensor error quickly changes the result by tens of percent.</p>
+    <h3>Heat balance now</h3>
+    <p class="txt" id="balance">—</p>
+  </section>
+  <section class="card">
+    <h2>Daily electricity against outdoor temperature</h2>
+    <p class="txt" id="fitText">—</p>
+    <div class="chart" id="scatter"></div>
+    <p class="note">Each dot is one full day in the selected period (at least 3 days are needed). The dashed line is the best straight line through them: base use plus extra kWh for each degree below 18 °C.</p>
+  </section>
+</section>
+
+<!-- ============ DEFROST ============ -->
+<section class="panel" data-tab="defrost" hidden>
+  <section class="card">
+    <h2>Defrosting</h2>
+    <p class="txt">The heat pump cools the exhaust air; BT21 is the temperature of the air leaving the building. Below 0 °C, moisture freezes on the evaporator and the pump has to defrost, which stops heating for 8 to 10 minutes.</p>
+    <p class="txt" id="dfSummary">—</p>
+    <div class="tiles" id="dfTiles"></div>
+    <h3>Extract air (BT21) and defrosts</h3>
+    <div class="chart" id="bt21Chart"></div>
+    <h3>Airflow reduction by ice</h3>
+    <div class="chart" id="redChart"></div>
+    <p class="note">Point 1791: how much less air passes the evaporator than without ice. It rises while ice builds up and drops to almost 0 after a defrost. Shaded bands are defrosts (shown for periods up to 8 days).</p>
+    <h3 id="dfPerDayTitle">Defrosts per day</h3>
+    <div class="chart" id="dfPerDay"></div>
+    <h3>Defrosts</h3>
+    <div class="scroll"><table><thead><tr><th>Started</th><th class="r">Duration (min)</th><th class="r">Hours since previous</th><th class="r">BT21 avg (°C)</th><th class="r">BT21 min (°C)</th><th class="r">Compressor avg (Hz)</th><th class="r">Frost load (K·h)</th><th class="r">Reduction at start (%)</th><th class="r">Reduction after previous (%)</th><th class="r">Rise (%/h)</th><th>During hot water</th></tr></thead><tbody id="dfBody"></tbody></table></div>
+    <p class="note" id="dfNote">Frost load adds up how far and how long BT21 was below 0 °C while the compressor ran, from 10 minutes after the previous defrost: an hour at −4 °C is 4 K·h. Reduction at start is the highest value in the 15 minutes before; after previous is the lowest value 15–60 minutes after the previous defrost. NIBE's actual defrost rule can't be read from the pump.</p>
+  </section>
+</section>
+
+<!-- ============ HEALTH ============ -->
+<section class="panel" data-tab="health" hidden>
+  <section class="card">
+    <h2>Compressor health</h2>
+    <p class="txt" id="healthText">—</p>
+    <div class="tiles">
+      <div class="card tile"><div class="k">Discharge (BT14)</div><div class="v s"><span data-live="16" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Suction gas (BT17)</div><div class="v s"><span data-live="19" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Inverter</div><div class="v s"><span data-live="1800" data-dec="1"></span><span class="u">°C</span></div></div>
+      <div class="card tile"><div class="k">Compressor current</div><div class="v s"><span data-live="1806" data-dec="1" data-scale="0.001"></span><span class="u">A</span></div></div>
+      <div class="card tile"><div class="k">Requested / actual</div><div class="v s"><span data-live="258" data-dec="0"></span><span class="u">/</span> <span data-live="1799" data-dec="0"></span><span class="u">Hz</span></div></div>
+      <div class="card tile"><div class="k">Airflow now / without ice</div><div class="v s"><span id="airNow2">—</span><span class="u">/</span> <span data-live="1790" data-dec="0"></span><span class="u">m³/h</span></div></div>
+      <div class="card tile"><div class="k">Airflow reduction now</div><div class="v s"><span data-live="1791" data-dec="1"></span><span class="u">%</span></div></div>
+      <div class="card tile"><div class="k">Additional heat now</div><div class="v s"><span data-live="1756" data-dec="1"></span><span class="u">kW</span></div></div>
+    </div>
+    <h3>Discharge and suction gas per <span data-bucket-name="coarse">day</span></h3>
+    <div class="chart" id="bt14Chart"></div>
+    <h3>Compressor starts per <span data-bucket-name="coarse">day</span></h3>
+    <div class="chart" id="startsChart"></div>
+    <div class="scroll"><table><thead><tr><th>Period</th><th class="r">Starts</th><th class="r">Run hours</th><th class="r">BT14 avg</th><th class="r">BT14 max</th><th class="r">BT17 avg</th><th class="r">Inverter max</th><th class="r">Current max (A)</th><th class="r">Hz avg</th><th class="r">Requested Hz avg</th><th class="r">Add. heat (h)</th></tr></thead><tbody id="healthBody"></tbody></table></div>
+    <p class="note">Temperatures in °C. Starts and run hours are the increase of the pump's counters in each period (run hours count in whole hours). The 100 °C line for the discharge temperature is a warning limit of this dashboard, not a NIBE setting. A discharge temperature that slowly rises in similar weather can point to low refrigerant or dirt.</p>
+  </section>
+  <section class="card">
+    <h2>Compressor stops</h2>
+    <p class="txt" id="stopsText">—</p>
+    <div class="scroll"><table><thead><tr><th>Stopped</th><th>Kind</th><th class="r">Hours since start</th><th class="r">Degree minutes</th><th class="r">Off (min)</th></tr></thead><tbody id="stopsBody"></tbody></table></div>
+    <p class="note">A stop is forced when the compressor (point 1973) stops while the degree minutes are still below −30, outside a defrost and not at the end of a hot water run. These usually come after 12 hours of continuous running and last about 5 minutes, probably for oil return. Satisfied means the heat demand was met.</p>
+  </section>
+</section>
+
+<!-- ============ TRENDS ============ -->
+<section class="panel" data-tab="trends" hidden>
+  <section class="card"><h2>Temperatures (°C)</h2><div class="chart" id="trTemp"></div></section>
+  <section class="card"><h2>Supply: actual and calculated (°C)</h2><div class="chart" id="trSupply"></div></section>
+  <section class="card"><h2>Degree minutes</h2><div class="chart" id="trDm"></div></section>
+  <section class="card"><h2>Compressor frequency (Hz)</h2><div class="chart" id="trHz"></div></section>
+  <section class="card"><h2>Power (W)</h2><div class="chart" id="trPower"></div></section>
+  <p class="note">Time-weighted averages per <span data-bucket-name="fine">hour</span>. Gaps in a line are periods without data.</p>
+</section>
+
+<p class="note" id="footer"></p>
+</main>
+
+<dialog id="tokenDlg">
+  <form method="dialog" id="tokenForm">
+    <h2>Access token</h2>
+    <p class="muted">This dashboard needs the token set as <code>MCP_DASHBOARD_TOKEN</code> (or <code>MCP_TOKEN</code>) on the server. It is kept in this browser only.</p>
+    <input type="password" id="tokenInput" autocomplete="current-password" placeholder="Token" required>
+    <p class="err" id="tokenErr" hidden>That token was not accepted.</p>
+    <div><button class="btn primary" type="submit">Save</button></div>
+  </form>
+</dialog>
+
+<script>
+'use strict';
+// ---------- basics ----------
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const NF = [0, 1, 2].map(d => new Intl.NumberFormat('en-GB', {minimumFractionDigits: d, maximumFractionDigits: d}));
+const fmt = (v, d = 1) => (v == null || !isFinite(+v)) ? '—' : NF[d].format(+v);
+const SVGNS = 'http://www.w3.org/2000/svg';
+function S(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs || {}) if (attrs[k] != null) e.setAttribute(k, attrs[k]);
+  if (parent) parent.append(e);
+  return e;
+}
+function H(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) if (attrs[k] != null) { if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+const COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)'];
+const MIN = 60000, HOUR = 3600000, DAY = 86400000;
+let TZ = 'Europe/Amsterdam';
+const ms = s => Date.parse(s);
+const fmtTime = (t, o) => new Date(t).toLocaleString('en-GB', Object.assign({timeZone: TZ}, o));
+const fmtDT = t => fmtTime(t, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+const fmtDay = t => fmtTime(t, {weekday: 'short', day: 'numeric', month: 'short'});
+const median = a => { a = a.filter(v => v != null).sort((x, y) => x - y); if (!a.length) return null; const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+const sum = a => a.reduce((x, y) => x + (y || 0), 0);
+
+// local date parts in the pump's time zone
+function localParts(t) {
+  const p = {};
+  new Intl.DateTimeFormat('en-GB', {timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'})
+    .formatToParts(new Date(t)).forEach(x => { p[x.type] = +x.value; });
+  return p;
+}
+const tzOffset = t => { const p = localParts(t); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(t / 1000) * 1000; };
+const localMidnight = d => { const u = Date.parse(d + 'T00:00:00Z'); return u - tzOffset(u); };
+const localDate = t => { const p = localParts(t); return p.year + '-' + String(p.month).padStart(2, '0') + '-' + String(p.day).padStart(2, '0'); };
+
+// ---------- API ----------
+const TOKEN_KEY = 'nibe-dashboard-token';
+let tokenWaiters = [];
+async function api(path) {
+  for (;;) {
+    const token = localStorage.getItem(TOKEN_KEY) || '';
+    const r = await fetch(path, {headers: token ? {Authorization: 'Bearer ' + token} : {}, cache: 'no-store'});
+    if (r.status === 401) { await askToken(!!token); continue; }
+    const j = await r.json().catch(() => ({error: 'HTTP ' + r.status}));
+    if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+    return j;
+  }
+}
+function askToken(rejected) {
+  return new Promise(res => {
+    tokenWaiters.push(res);
+    const d = $('#tokenDlg');
+    $('#tokenErr').hidden = !rejected;
+    if (!d.open) d.showModal();
+  });
+}
+$('#tokenForm').addEventListener('submit', () => {
+  localStorage.setItem(TOKEN_KEY, $('#tokenInput').value.trim());
+  $('#tokenInput').value = '';
+  const w = tokenWaiters; tokenWaiters = []; w.forEach(f => f());
+});
+const qs = o => Object.entries(o).filter(([, v]) => v != null).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+// table answer -> array of objects
+function rowsOf(t) { return t.rows.map(r => { const o = {}; t.columns.forEach((c, i) => { o[c] = r[i]; }); o.t = ms(o.time); return o; }); }
+
+// ---------- range ----------
+const PRESETS = {'1d': ['-24h', DAY, 'last 24 hours'], '1w': ['-7d', 7 * DAY, 'last 7 days'], '1m': ['-30d', 30 * DAY, 'last 30 days'], '1y': ['-365d', 365 * DAY, 'last 365 days']};
+let range = null; // {key, from, to, span, label, live}
+function presetRange(p) {
+  const [from, span, label] = PRESETS[p];
+  return {key: p, preset: p, from, to: 'now', span, label, live: true};
+}
+function customRange(f, t) {
+  if (t < f) [f, t] = [t, f];
+  const end = new Date(Date.parse(t + 'T00:00:00Z') + DAY).toISOString().slice(0, 10);
+  const span = Date.parse(end) - Date.parse(f);
+  const lab = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
+  return {key: f + '_' + t, fromDate: f, toDate: t, from: f, to: end, span, label: lab(f) + ' – ' + lab(t), live: Date.parse(end) > Date.now()};
+}
+// a bucket for detailed lines and one for per-period bars and tables
+function fineBucket(span) { return span <= 1.6 * DAY ? '5m' : span <= 8 * DAY ? '30m' : span <= 40 * DAY ? '1h' : span <= 800 * DAY ? '1d' : '1w'; }
+function coarseBucket(span) { return span <= 2.1 * DAY ? '1h' : span <= 400 * DAY ? '1d' : '1w'; }
+const BUCKET_NAME = {'5m': '5 minutes', '30m': '30 minutes', '1h': 'hour', '1d': 'day', '1w': 'week'};
+const BUCKET_MS = {'5m': 5 * MIN, '30m': 30 * MIN, '1h': HOUR, '1d': DAY, '1w': 7 * DAY};
+function periodLabel(t, bucket) {
+  if (bucket === '1h') return fmtTime(t, {weekday: 'short', hour: '2-digit', minute: '2-digit'}) + '–' + fmtTime(t + HOUR, {hour: '2-digit', minute: '2-digit'});
+  if (bucket === '1w') return 'Week of ' + fmtTime(t, {day: 'numeric', month: 'short', year: 'numeric'});
+  return fmtDay(t);
+}
+function rangeParams(extra) { return qs(Object.assign({from: range.from, to: range.to === 'now' ? null : range.to}, extra)); }
+
+function readHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const tab = TABS.includes(h.get('tab')) ? h.get('tab') : 'overview';
+  let r;
+  if (h.get('from') && h.get('to') && /^\d{4}-\d\d-\d\d$/.test(h.get('from')) && /^\d{4}-\d\d-\d\d$/.test(h.get('to'))) r = customRange(h.get('from'), h.get('to'));
+  else r = presetRange(PRESETS[h.get('p')] ? h.get('p') : '1w');
+  return {tab, r};
+}
+function writeHash() {
+  const h = new URLSearchParams({tab: currentTab});
+  if (range.preset) h.set('p', range.preset); else { h.set('from', range.fromDate); h.set('to', range.toDate); }
+  history.replaceState(null, '', '#' + h.toString());
+}
+function showRange() {
+  $$('#presets button').forEach(b => b.classList.toggle('on', b.dataset.p === range.preset));
+  const now = Date.now();
+  const f = range.preset ? new Date(now - range.span) : new Date(range.fromDate + 'T12:00:00Z');
+  const t = range.preset ? new Date(now) : new Date(range.toDate + 'T12:00:00Z');
+  $('#from').value = range.preset ? localDate(f.getTime()) : range.fromDate;
+  $('#to').value = range.preset ? localDate(t.getTime()) : range.toDate;
+  const fb = fineBucket(range.span), cb = coarseBucket(range.span);
+  $('#rangeinfo').textContent = 'Showing ' + range.label;
+  $$('[data-bucket-name=coarse]').forEach(e => { e.textContent = BUCKET_NAME[cb]; });
+  $$('[data-bucket-name=fine]').forEach(e => { e.textContent = BUCKET_NAME[fb]; });
+}
+
+// ---------- charts ----------
+function timeTicks(t0, t1, width) {
+  const span = t1 - t0, maxTicks = Math.max(2, Math.floor(width / 90));
+  const steps = [HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY, 91 * DAY];
+  const step = steps.find(s => span / s <= maxTicks) || 182 * DAY;
+  const out = [];
+  if (step >= 30 * DAY) {
+    const p = localParts(t0); let y = p.year, m = p.month; const every = Math.round(step / (30 * DAY));
+    for (let i = 0; i < 40; i++) {
+      const t = Date.UTC(y, m - 1, 1) - tzOffset(Date.UTC(y, m - 1, 1));
+      if (t > t1) break;
+      if (t >= t0 && (m - 1) % every === 0) out.push(t);
+      m++; if (m > 12) { m = 1; y++; }
+    }
+    return {ticks: out, label: t => fmtTime(t, {month: 'short', year: '2-digit'})};
+  }
+  const off = tzOffset(t0);
+  let t = Math.ceil((t0 + off) / step) * step - off;
+  if (step === 7 * DAY || step === 14 * DAY) { // start weeks on Monday
+    while (new Date(t + off).getUTCDay() !== 1) t += DAY;
+  }
+  for (; t <= t1; t += step) { const o = tzOffset(t); out.push(t - (o - off)); }
+  const label = step < DAY
+    ? t => { const p = localParts(t); return p.hour === 0 ? fmtTime(t, {day: 'numeric', month: 'short'}) : fmtTime(t, {hour: '2-digit', minute: '2-digit'}); }
+    : t => fmtTime(t, {day: 'numeric', month: 'short'});
+  return {ticks: out, label};
+}
+function niceTicks(lo, hi, n) {
+  if (!(hi > lo)) { hi = lo + 1; }
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw) || 10 * mag;
+  const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step, out = [];
+  for (let v = a; v <= b + step / 2; v += step) out.push(+v.toFixed(10));
+  return {ticks: out, lo: a, hi: b, step};
+}
+function legend(el, items) {
+  const leg = H('div', {class: 'leg'});
+  items.forEach(i => leg.append(H('span', null, H('i', {style: 'background:' + i.color + (i.dash ? ';opacity:.6' : '')}), i.name)));
+  el.append(leg);
+}
+function placeTip(tip, wrap, x, lines) {
+  tip.replaceChildren(...lines.map(l => { const d = H('div'); if (l.c) d.append(H('i', {style: 'background:' + l.c})); d.append(l.t); return d; }));
+  tip.style.display = 'block';
+  const w = wrap.clientWidth, tw = tip.offsetWidth;
+  let left = x + 12; if (left + tw > w) left = x - tw - 12;
+  tip.style.left = Math.max(0, left) + 'px'; tip.style.top = '4px';
+}
+function emptyChart(el, msg) { el.replaceChildren(H('p', {class: 'empty'}, msg || 'No data in this period.')); }
+
+// series: [{name, color, points:[[t,v]...], dash, width}], opts: {t0,t1, unit, dec, bands, ref:{v,label}, yMin, yMax, height, stepX}
+function lineChart(el, series, o) {
+  o = Object.assign({dec: 1, unit: '', height: 240}, o);
+  const all = series.flatMap(s => s.points.filter(p => p[1] != null).map(p => p[1]));
+  if (!all.length) return emptyChart(el);
+  const W = Math.max(300, el.clientWidth || 700), Hh = o.height, m = {t: 10, r: 14, b: 26, l: 46};
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (o.ref) hi = Math.max(hi, o.ref.v);
+  if (o.yMin != null) lo = Math.min(lo, o.yMin);
+  if (o.yMax != null) hi = Math.max(hi, o.yMax);
+  const pad = (hi - lo) * 0.06 || 1;
+  const yt = niceTicks(o.yMin != null && lo >= o.yMin ? lo : lo - pad, hi + pad, 5);
+  const t0 = o.t0, t1 = o.t1;
+  const X = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r);
+  const Y = v => m.t + (yt.hi - v) / (yt.hi - yt.lo) * (Hh - m.t - m.b);
+  el.replaceChildren();
+  if (series.length > 1 || o.bands) legend(el, series.map(s => ({name: s.name, color: s.color})).concat(o.bands && o.bands.length ? [{name: o.bandName || 'Defrost', color: 'var(--band)'}] : []));
+  const wrap = H('div', {style: 'position:relative'}); el.append(wrap);
+  const svg = S('svg', {viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': o.aria || ''}, wrap);
+  (o.bands || []).forEach(b => {
+    const a = X(Math.max(t0, b[0])), z = X(Math.min(t1, b[1]));
+    if (z > m.l && a < W - m.r) S('rect', {x: a, y: m.t, width: Math.max(1.5, z - a), height: Hh - m.t - m.b, fill: 'var(--band)', opacity: .28}, svg);
+  });
+  yt.ticks.forEach(v => {
+    S('line', {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: v === 0 ? 'var(--ref)' : 'var(--grid)'}, svg);
+    S('text', {x: m.l - 6, y: Y(v) + 4, 'text-anchor': 'end'}, svg).textContent = fmt(v, yt.step < 1 ? (yt.step < .1 ? 2 : 1) : 0);
+  });
+  const tt = timeTicks(t0, t1, W - m.l - m.r);
+  tt.ticks.forEach(t => { S('text', {x: X(t), y: Hh - 7, 'text-anchor': 'middle'}, svg).textContent = tt.label(t); });
+  if (o.ref) {
+    S('line', {x1: m.l, x2: W - m.r, y1: Y(o.ref.v), y2: Y(o.ref.v), stroke: 'var(--bad)', 'stroke-dasharray': '4 3'}, svg);
+    S('text', {x: W - m.r, y: Y(o.ref.v) - 4, 'text-anchor': 'end'}, svg).textContent = o.ref.label;
+  }
+  series.forEach(s => {
+    let d = '', pen = false; const gap = o.stepX ? o.stepX * 1.5 : Infinity; let prevT = null;
+    s.points.forEach(([t, v]) => {
+      if (v == null) { pen = false; prevT = null; return; }
+      if (prevT != null && t - prevT > gap) pen = false;
+      d += (pen ? 'L' : 'M') + X(t).toFixed(1) + ',' + Y(v).toFixed(1); pen = true; prevT = t;
+    });
+    S('path', {d, fill: 'none', stroke: s.color, 'stroke-width': s.width || 1.8, 'stroke-linejoin': 'round', 'stroke-dasharray': s.dash || null}, svg);
+    // few points (per-day values in a week): mark them, so single values between gaps stay visible
+    if (s.points.length <= 45) s.points.forEach(([t, v]) => { if (v != null) S('circle', {cx: X(t), cy: Y(v), r: 3.5, fill: s.color, stroke: 'var(--panel)', 'stroke-width': 1.5}, svg); });
+  });
+  const cross = S('line', {y1: m.t, y2: Hh - m.b, stroke: 'var(--ref)', visibility: 'hidden'}, svg);
+  const tip = H('div', {class: 'tip'}); wrap.append(tip);
+  const times = [...new Set(series.flatMap(s => s.points.map(p => p[0])))].sort((a, b) => a - b);
+  const lookup = series.map(s => new Map(s.points.map(p => [p[0], p[1]])));
+  const hit = S('rect', {x: m.l, y: m.t, width: W - m.l - m.r, height: Hh - m.t - m.b, fill: 'transparent'}, svg);
+  hit.addEventListener('pointermove', ev => {
+    const r = svg.getBoundingClientRect(), sc = r.width / W;
+    const tx = t0 + ((ev.clientX - r.left) / sc - m.l) / (W - m.l - m.r) * (t1 - t0);
+    let lo2 = 0, hi2 = times.length - 1;
+    while (hi2 - lo2 > 1) { const mid = (lo2 + hi2) >> 1; if (times[mid] < tx) lo2 = mid; else hi2 = mid; }
+    const t = Math.abs(times[lo2] - tx) < Math.abs(times[hi2] - tx) ? times[lo2] : times[hi2];
+    cross.setAttribute('x1', X(t)); cross.setAttribute('x2', X(t)); cross.setAttribute('visibility', 'visible');
+    const inBand = (o.bands || []).some(b => t + (o.stepX || 0) > b[0] && t < b[1]);
+    placeTip(tip, wrap, X(t) * sc, [{t: fmtDT(t) + (inBand ? ' · ' + (o.bandName || 'defrost').toLowerCase() : '')}]
+      .concat(series.map((s, i) => ({c: s.color, t: s.name + ': ' + fmt(lookup[i].get(t), o.dec) + (o.unit ? ' ' + o.unit : '')}))));
+  });
+  hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; });
+}
+
+// bars per period: cats [{t, partial}], stacks [{name, color, values}], o: {unit, dec, bucket, line:{name,color,values,dec,unit}}
+function barChart(el, cats, stacks, o) {
+  o = Object.assign({dec: 1, unit: '', height: 230}, o);
+  const totals = cats.map((_, i) => sum(stacks.map(s => s.values[i])));
+  if (!cats.length || !totals.some(v => v > 0)) return emptyChart(el);
+  const W = Math.max(300, el.clientWidth || 700), Hh = o.height, m = {t: 16, r: 10, b: 26, l: 40};
+  const yt = niceTicks(0, Math.max(...totals) * 1.08, 4);
+  const n = cats.length, bwAll = (W - m.l - m.r) / n, bw = Math.max(1, bwAll * (n > 60 ? 0.85 : 0.7));
+  const X = i => m.l + i * bwAll + (bwAll - bw) / 2;
+  const Y = v => m.t + (yt.hi - v) / (yt.hi - yt.lo) * (Hh - m.t - m.b);
+  el.replaceChildren();
+  if (stacks.length > 1) legend(el, stacks);
+  const wrap = H('div', {style: 'position:relative'}); el.append(wrap);
+  const svg = S('svg', {viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': o.aria || ''}, wrap);
+  yt.ticks.forEach(v => {
+    S('line', {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: 'var(--grid)'}, svg);
+    S('text', {x: m.l - 6, y: Y(v) + 4, 'text-anchor': 'end'}, svg).textContent = fmt(v, yt.step < 1 ? 1 : 0);
+  });
+  const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - m.l - m.r) / 70))));
+  const short = t => o.bucket === '1h' ? fmtTime(t, {hour: '2-digit', minute: '2-digit'}) : fmtTime(t, {day: 'numeric', month: 'short'});
+  const tip = H('div', {class: 'tip'}); wrap.append(tip);
+  cats.forEach((c, i) => {
+    let base = 0;
+    stacks.forEach(s => {
+      const v = s.values[i] || 0; if (v <= 0) return;
+      S('rect', {x: X(i), y: Y(base + v), width: bw, height: Math.max(0, Y(base) - Y(base + v)), fill: s.color, opacity: c.partial ? .5 : 1, rx: Math.min(2, bw / 4)}, svg);
+      base += v;
+    });
+    if (bw >= 24 && totals[i] > 0) S('text', {x: X(i) + bw / 2, y: Y(totals[i]) - 4, 'text-anchor': 'middle', style: 'font-size:10px'}, svg).textContent = fmt(totals[i], o.dec);
+    if (i % every === 0) S('text', {x: X(i) + bw / 2, y: Hh - 7, 'text-anchor': 'middle'}, svg).textContent = short(c.t);
+    const hit = S('rect', {x: m.l + i * bwAll, y: m.t, width: bwAll, height: Hh - m.t - m.b, fill: 'transparent'}, svg);
+    hit.addEventListener('pointermove', () => {
+      const sc = svg.getBoundingClientRect().width / W;
+      placeTip(tip, wrap, (X(i) + bw / 2) * sc, [{t: periodLabel(c.t, o.bucket) + (c.partial ? ' (so far)' : '')}]
+        .concat(stacks.length > 1 ? [{t: 'Total: ' + fmt(totals[i], o.dec) + ' ' + o.unit}] : [])
+        .concat(stacks.map(s => ({c: s.color, t: s.name + ': ' + fmt(s.values[i], o.dec) + ' ' + o.unit})))
+        .concat(o.extra ? o.extra(i) : []));
+    });
+    hit.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+  });
+}
+
+function scatterChart(el, pts, fit) {
+  if (pts.length < 1) return emptyChart(el, 'Needs at least 3 full days in the selected period.');
+  const W = Math.max(300, el.clientWidth || 700), Hh = 270, m = {t: 14, r: 14, b: 42, l: 44};
+  const xt = niceTicks(Math.min(...pts.map(p => p.x)), Math.max(...pts.map(p => p.x)), 7);
+  const yt = niceTicks(0, Math.max(...pts.map(p => p.y)) * 1.1, 5);
+  const X = v => m.l + (v - xt.lo) / (xt.hi - xt.lo) * (W - m.l - m.r);
+  const Y = v => m.t + (yt.hi - v) / (yt.hi - yt.lo) * (Hh - m.t - m.b);
+  el.replaceChildren();
+  const wrap = H('div', {style: 'position:relative'}); el.append(wrap);
+  const svg = S('svg', {viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': 'Daily electricity use against average outdoor temperature'}, wrap);
+  yt.ticks.forEach(v => { S('line', {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), stroke: 'var(--grid)'}, svg); S('text', {x: m.l - 6, y: Y(v) + 4, 'text-anchor': 'end'}, svg).textContent = fmt(v, 0); });
+  xt.ticks.forEach(v => { S('text', {x: X(v), y: Hh - m.b + 16, 'text-anchor': 'middle'}, svg).textContent = fmt(v, xt.step < 1 ? 1 : 0); });
+  S('text', {x: (m.l + W - m.r) / 2, y: Hh - 6, 'text-anchor': 'middle'}, svg).textContent = 'Average outdoor temperature (°C)';
+  S('text', {x: m.l + 4, y: m.t + 10}, svg).textContent = 'kWh per day';
+  if (fit) {
+    const a = Math.min(...pts.map(p => p.x)), b = Math.max(...pts.map(p => p.x)), f = x => fit.base + fit.slope * (18 - x);
+    S('line', {x1: X(a), x2: X(b), y1: Y(f(a)), y2: Y(f(b)), stroke: 'var(--c1)', 'stroke-width': 2, 'stroke-dasharray': '5 4', opacity: .8}, svg);
+  }
+  const tip = H('div', {class: 'tip'}); wrap.append(tip);
+  pts.forEach(p => {
+    S('circle', {cx: X(p.x), cy: Y(p.y), r: 4.5, fill: 'var(--c1)', stroke: 'var(--panel)', 'stroke-width': 1.5}, svg);
+    const hit = S('circle', {cx: X(p.x), cy: Y(p.y), r: 10, fill: 'transparent'}, svg);
+    hit.addEventListener('pointermove', () => { const sc = svg.getBoundingClientRect().width / W; placeTip(tip, wrap, X(p.x) * sc, [{t: fmtDay(p.t)}, {t: fmt(p.y, 1) + ' kWh'}, {t: 'Outdoor ' + fmt(p.x, 1) + ' °C'}]); });
+    hit.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+  });
+}
+
+function fillTable(tbody, rows, cells, empty) {
+  if (!rows.length) { tbody.replaceChildren(H('tr', null, H('td', {colspan: 20, class: 'muted'}, empty || 'Nothing in this period.'))); return; }
+  tbody.replaceChildren(...rows.map(r => H('tr', null, ...cells(r).map(c => H('td', c[1] ? {class: c[1]} : null, c[0] == null ? '—' : String(c[0]))))));
+}
+function tile(k, v, u) { return H('div', {class: 'card tile'}, H('div', {class: 'k'}, k), H('div', {class: 'v s'}, v, u ? H('span', {class: 'u'}, u) : null)); }
+
+// ---------- live values ----------
+const LIVE_IDS = [4, 8, 11, 12, 15, 16, 19, 22, 23, 58, 253, 258, 260, 661, 781, 1708, 1709, 1755, 1756, 1790, 1791, 1799, 1800, 1801, 1806, 1961, 1963, 1965, 1973, 1975, 2002, 2547, 2561, 3126, 3154, 3375, 5205, 5952, 22130, -1, -2];
+let live = {}, liveAsOf = null, status = null;
+const L = id => live[id] == null ? null : live[id];
+const defrosting = () => L(3126) === 1 || [120, 140, 160].includes(L(1965));
+const airNow = () => L(1790) == null ? null : L(1790) * (1 - (L(1791) || 0) / 100);
+function heatNow() { const f = L(58), s = L(15), r = L(2547); return (f == null || s == null || r == null) ? null : f / 60 * 4.186 * (s - r); }
+
+async function loadLive() {
+  const [st, cur] = await Promise.all([api('/api/status'), api('/api/current?ids=' + LIVE_IDS.join(','))]);
+  status = st; TZ = st.timezone || TZ; live = {}; cur.values.forEach(v => { live[v.id] = v.value; });
+  liveAsOf = cur.data_as_of ? ms(cur.data_as_of) : null;
+  drawLive();
+}
+function drawLive() {
+  $$('[data-live]').forEach(e => { const v = L(+e.dataset.live); e.textContent = fmt(v == null ? null : v * (+e.dataset.scale || 1), +(e.dataset.dec || 1)); });
+  const comp = defrosting() ? 'defrosting' : (L(1973) === 1 ? 'running' : 'stopped');
+  $('#compState').textContent = comp + (L(1973) === 1 && !defrosting() ? ' · ' + fmt(L(1799), 0) + ' Hz' : '');
+  $('#compState2').textContent = comp;
+  $('#valveState').textContent = L(2002) === 1 ? 'hot water' : 'heating';
+  $('#deltaT').textContent = fmt(L(8) != null && L(2547) != null ? L(8) - L(2547) : null, 1);
+  $('#airNow').textContent = fmt(airNow(), 0); $('#airNow2').textContent = fmt(airNow(), 0);
+  const heat = heatNow(), unitKw = L(22130) == null ? null : L(22130) / 1000;
+  $('#heatNow').textContent = fmt(heat, 2);
+  $('#copNow').textContent = fmt(heat != null && unitKw > 0.1 ? heat / unitKw : null, 1);
+  const air = airNow() == null || L(22) == null || L(23) == null ? null : airNow() * (L(22) - L(23)) * 1.207 / 3600;
+  const bal = $('#balance');
+  if (air != null && heat > 0.2 && unitKw != null) {
+    const tot = air + unitKw;
+    bal.replaceChildren('The exhaust air gives off ', H('b', null, fmt(air, 2)), ' kW (airflow × cooling from BT20 to BT21). With the unit\'s ', H('b', null, fmt(unitKw, 2)), ' kW of electricity that is ', H('b', null, fmt(tot, 2)), ' kW. The water takes up ', H('b', null, fmt(heat, 2)), ' kW according to flow and temperature difference: a difference of ', H('b', null, fmt(Math.abs(tot - heat) / heat * 100, 0)), '%. Condensation of moisture in the air is not included.');
+  } else bal.textContent = 'Only meaningful while the compressor is heating.';
+  const ok = status && status.healthy;
+  $('#health').classList.toggle('bad', !ok);
+  $('#health span').textContent = status ? (ok ? 'Data as of ' + fmtTime(liveAsOf, {hour: '2-digit', minute: '2-digit'}) : 'Collector not polling: last data ' + (liveAsOf ? fmtDT(liveAsOf) : 'never')) : '—';
+  const lead = $('#lead'); lead.replaceChildren('Outdoor ', H('b', null, fmt(L(4), 1) + ' °C'), ', supply ', H('b', null, fmt(L(8), 1) + ' °C'), ', compressor ' + comp + '.');
+  const modes = [];
+  if (status && status.smart_mode && status.smart_mode.value === 'away') modes.push('Smart mode is set to away.');
+  if (status && status.aid_mode && status.aid_mode.value === 'on') modes.push('Aid mode is on: emergency operation without the compressor.');
+  $('#footer').textContent = (status ? (status.history_from ? 'History since ' + fmtDT(ms(status.history_from)) + ' · ' : '') + status.points + ' points · database ' + fmt(status.db_megabytes, 1) + ' MB. ' : '') + modes.join(' ');
+  drawSchema();
+  drawAlerts();
+}
+
+// ---------- alerts (live values + last 24 h) ----------
+let recent = null; // {startsToday, events24}
+async function loadRecent() {
+  const [starts, ev, ytd] = await Promise.all([
+    api('/api/series?' + qs({ids: '2561', from: 'today', bucket: '1d', aggs: 'delta'})),
+    api('/api/events?' + qs({from: '-24h'})),
+    api('/api/series?' + qs({ids: '22130', from: localDate(Date.now()).slice(0, 4) + '-01-01', bucket: '1d', aggs: 'integral_kwh'})),
+  ]);
+  const sr = starts.rows[0];
+  recent = {startsToday: sr ? sr[2] : null, events: ev, ytd: rowsOf(ytd)};
+  $('#startsToday').textContent = fmt(recent.startsToday, 0);
+  // electricity totals by local calendar period
+  const today = localDate(Date.now()), p = localParts(Date.now());
+  const dow = (new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay() + 6) % 7;
+  const monday = new Date(Date.UTC(p.year, p.month - 1, p.day) - dow * DAY).toISOString().slice(0, 10);
+  const tot = pred => sum(recent.ytd.filter(r => pred(localDate(r.t))).map(r => r['22130:integral_kwh']));
+  $('#energyTotals').replaceChildren('Electricity used by the heat pump (whole unit): today ', H('b', null, fmt(tot(d => d === today), 1)), ' kWh · this week ', H('b', null, fmt(tot(d => d >= monday), 1)), ' kWh · this month ', H('b', null, fmt(tot(d => d.slice(0, 7) === today.slice(0, 7)), 0)), ' kWh · this year ', H('b', null, fmt(tot(() => true), 0)), ' kWh' + (status && status.history_from && status.history_from.slice(0, 4) === today.slice(0, 4) ? ' (since the history starts)' : '') + '.');
+  drawAlerts();
+}
+const LIM = {bt14: 100, air: 3, starts: 24, hzgap: 5};
+function drawAlerts() {
+  const ul = $('#alerts'); if (!status) return;
+  const items = [];
+  if (!status.healthy) items.push(['bad', 'The collector has not polled the pump recently; the values below may be old.']);
+  if (L(1709) || L(3154) || L(260)) items.push(['bad', 'The heat pump reports an alarm. Check the alarm menu on the pump or myUplink.']);
+  if (status.aid_mode && status.aid_mode.value === 'on') items.push(['bad', 'Aid mode is on: the pump heats without the compressor.']);
+  if (L(1756) > 0) items.push(['', 'The electric additional heater is on (' + fmt(L(1756), 1) + ' kW). That uses a lot of electricity.']);
+  if (L(16) > LIM.bt14) items.push(['bad', 'The discharge temperature BT14 is ' + fmt(L(16), 1) + ' °C, above the limit of ' + LIM.bt14 + ' °C.']);
+  if (L(253) || L(661) || (L(258) != null && L(1799) != null && L(258) - L(1799) > LIM.hzgap)) items.push(['', 'The compressor is being limited: requested ' + fmt(L(258), 0) + ' Hz, actual ' + fmt(L(1799), 0) + ' Hz.']);
+  if (recent) {
+    const base = median(recent.events.defrosts.map(d => d.reduction_base_pct));
+    if (base != null && base > LIM.air) items.push(['', 'After defrosting, the airflow reduction no longer drops to 0: over the last 24 hours ' + fmt(base, 1) + '% remained, more than ' + LIM.air + '%. That is not ice; check the filter and the vents.']);
+    if (recent.startsToday > LIM.starts) items.push(['', 'The compressor has started ' + fmt(recent.startsToday, 0) + ' times today, more than ' + LIM.starts + '.']);
+  }
+  if (status.smart_mode && status.smart_mode.value === 'away') items.push(['', 'Smart mode is set to away.']);
+  if (!items.length) items.push(['ok', 'No alerts: no alarm, the additional heater is off, and discharge temperature, compressor frequency, airflow and starts are within limits.']);
+  ul.replaceChildren(...items.map(([c, t]) => H('li', c ? {class: c} : null, t)));
+}
+
+// ---------- diagram ----------
+function drawSchema() {
+  const el = $('#schema'); if (!Object.keys(live).length) return;
+  const r = k => L(k);
+  const W = 760, Hh = 480; el.replaceChildren();
+  const svg = S('svg', {viewBox: `0 0 ${W} ${Hh}`, width: '100%', role: 'img', 'aria-label': 'Diagram of the NIBE S735C with current values: ventilation air, refrigerant circuit, heating water and hot water tank'}, el);
+  const df = defrosting(), on = r(1973) === 1 && !df, hw = r(2002) === 1;
+  const tc = v => { if (v == null) return 'var(--ref)'; const x = Math.max(0, Math.min(1, (v - 20) / 30)); const a = [74, 143, 224], b = [224, 163, 59], c = [217, 74, 59]; const [p, q, f] = x < .5 ? [a, b, x * 2] : [b, c, (x - .5) * 2]; return 'rgb(' + p.map((v2, i) => Math.round(v2 + (q[i] - v2) * f)).join(',') + ')'; };
+  const cA = 'var(--c6)', cR = 'var(--ref)', cW = tc(r(15)), cW2 = tc(r(2547));
+  const defs = S('defs', null, svg);
+  const g = S('linearGradient', {id: 'sch-temp'}, defs); [0, .5, 1].forEach(o => S('stop', {offset: o, 'stop-color': tc(20 + 30 * o)}, g));
+  const mk = S('marker', {id: 'sch-arrow', viewBox: '0 0 10 10', refX: 8, refY: 5, markerUnits: 'userSpaceOnUse', markerWidth: 12, markerHeight: 12, orient: 'auto-start-reverse'}, defs);
+  S('path', {d: 'M0,0L10,5L0,10z', fill: 'var(--ref)'}, mk);
+  const pipe = (d, c, w, op, arrow) => S('path', {d, fill: 'none', stroke: c, 'stroke-width': w, opacity: op == null ? 1 : op, 'stroke-linejoin': 'round', 'marker-end': arrow ? 'url(#sch-arrow)' : null}, svg);
+  const box = (x, y, w, h, fill, stroke) => S('rect', {x, y, width: w, height: h, rx: 8, fill: fill || 'var(--panel)', stroke: stroke || 'var(--line)', 'stroke-width': 1.5}, svg);
+  const lab = (x, y, t, a, s, c, wt) => { const e = S('text', {x, y, 'text-anchor': a || 'start', 'font-size': s || 12, fill: c || 'var(--muted)', 'font-weight': wt || null}, svg); e.textContent = t; return e; };
+  const val = (x, y, name, v, dec, unit, a) => { lab(x, y, name, a, 11); lab(x, y + 17, fmt(v, dec) + (unit ? ' ' + unit : ''), a, 15, 'var(--fg)', 600); };
+  box(150, 24, 460, 430, 'transparent'); lab(166, 46, 'NIBE S735C', null, 13, 'var(--fg)', 600);
+  lab(20, 40, 'House', null, 13, 'var(--fg)', 600); val(20, 62, 'Exhaust air BT20', r(22), 1, '°C');
+  pipe('M20,104H196', cA, 8, .8, true);
+  box(200, 80, 130, 46, 'var(--bg)'); lab(265, 108, 'Evaporator', 'middle', 12, 'var(--fg)');
+  pipe('M330,103H398', cA, 8, .8);
+  S('circle', {cx: 424, cy: 103, r: 24, fill: 'var(--bg)', stroke: 'var(--line)', 'stroke-width': 1.5}, svg); lab(424, 108, 'GQ2', 'middle', 11, 'var(--fg)');
+  val(462, 70, 'Fan', r(5952), 0, '%'); lab(462, 134, fmt(airNow(), 0) + ' m³/h · ice ' + fmt(r(1791), 0) + '%', null, 11);
+  pipe('M448,103H600', cA, 8, .8); pipe('M600,103H740', cA, 8, .8, true);
+  lab(740, 40, 'Outside', 'end', 13, 'var(--fg)', 600); val(740, 62, 'Extract air BT21', r(23), 1, '°C', 'end'); val(740, 140, 'Outdoor BT1', r(4), 1, '°C', 'end');
+  pipe('M300,126V196', cR, 3, 1, true); val(310, 150, 'Suction gas BT17', r(19), 1, '°C');
+  S('circle', {cx: 300, cy: 236, r: 40, fill: df ? 'var(--c2)' : (on ? 'var(--c1)' : 'var(--bg)'), 'fill-opacity': on || df ? .25 : 1, stroke: 'var(--line)', 'stroke-width': 1.5}, svg);
+  lab(300, 226, 'Compressor', 'middle', 12, 'var(--fg)', 600); lab(300, 244, fmt(r(1799), 0) + ' Hz', 'middle', 15, 'var(--fg)', 600); lab(300, 261, fmt(r(1801), 0) + ' W', 'middle', 12, 'var(--fg)');
+  lab(300, 295, df ? 'defrosting' : (on ? 'running' : 'stopped'), 'middle', 12, 'var(--fg)');
+  pipe('M340,236H426', cR, 3, 1, true); val(350, 206, 'Discharge BT14', r(16), 1, '°C');
+  box(430, 190, 60, 120, 'var(--bg)'); lab(460, 254, 'Cond.', 'middle', 11, 'var(--fg)');
+  pipe('M460,310V340H230V132', cR, 3, 1, true);
+  S('path', {d: 'M222,322L238,334L238,322L222,334Z', fill: 'var(--panel)', stroke: 'var(--ref)', 'stroke-width': 1.5}, svg); lab(166, 366, 'Expansion valve', null, 10);
+  lab(160, 236, 'Refrigerant', null, 11); lab(160, 251, 'R290', null, 11);
+  pipe('M490,214H560', cW, 4);
+  box(522, 196, 40, 36, 'var(--bg)'); lab(542, 218, 'EB1', 'middle', 10, 'var(--fg)');
+  val(430, 170, 'Flow BT12', r(15), 1, '°C');
+  pipe('M562,214H600', cW, 4);
+  S('circle', {cx: 592, cy: 214, r: 7, fill: 'var(--panel)', stroke: cW, 'stroke-width': 2}, svg); lab(592, 250, 'QN10', 'middle', 10);
+  pipe('M599,214H740', cW, 4, hw ? .3 : 1, true);
+  lab(740, 190, 'Heating', 'end', 13, 'var(--fg)', 600); val(740, 236, 'Supply BT2', r(8), 1, '°C', 'end'); lab(740, 276, 'calculated ' + fmt(r(1708), 1) + ' °C', 'end', 11);
+  pipe('M740,330H610', cW2, 4); pipe('M610,330H560', cW2, 4, 1, true); val(740, 350, 'Return BT3', r(2547), 1, '°C', 'end');
+  S('circle', {cx: 540, cy: 330, r: 16, fill: 'var(--bg)', stroke: 'var(--line)', 'stroke-width': 1.5}, svg); lab(540, 335, 'GP1', 'middle', 10, 'var(--fg)');
+  pipe('M524,330H500V290H492', cW2, 4, 1, true);
+  lab(612, 392, 'Pump ' + fmt(r(1975), 0) + '% · ' + fmt(r(58), 1) + ' l/min', null, 11);
+  val(524, 170, 'Add. heat EB1', r(1756), 1, 'kW');
+  pipe('M592,221V420H392', cW, 4, hw ? 1 : .3, true);
+  box(190, 380, 200, 60, 'var(--bg)'); lab(206, 400, 'Hot water tank', null, 12, 'var(--fg)', 600); lab(206, 420, 'Top BT7 ' + fmt(r(11), 1) + ' °C', null, 12, 'var(--fg)'); lab(206, 435, 'Charging BT6 ' + fmt(r(12), 1) + ' °C', null, 11);
+  S('rect', {x: 612, y: 430, width: 128, height: 8, rx: 4, fill: 'url(#sch-temp)'}, svg);
+  lab(612, 424, 'Water temperature', null, 10); lab(612, 452, '20 °C', null, 10); lab(740, 452, '50 °C', 'end', 10);
+  lab(20, 400, 'Degree minutes', null, 11); lab(20, 417, fmt(r(781), 0), null, 15, 'var(--fg)', 600); lab(20, 440, 'Valve: ' + (hw ? 'hot water' : 'heating'), null, 11);
+}
+
+// ---------- range-based tabs ----------
+function bounds() { // [t0, t1] of the chart axis for the current range
+  if (range.to === 'now') return [Date.now() - range.span, Date.now()];
+  return [localMidnight(range.fromDate), Math.min(Date.now(), localMidnight(range.to))];
+}
+// the axis starts at the range start, or at the start of the history when that is later
+function axisFrom(rows) {
+  const [a, b] = bounds();
+  const hist = status && status.history_from ? ms(status.history_from) : -Infinity;
+  const t0 = Math.max(a, Math.min(hist, b - HOUR));
+  return {t0: rows.length ? Math.min(t0, Math.max(a, rows[0].t)) : t0, t1: b};
+}
+function energyRows(t) {
+  return rowsOf(t).map(r => {
+    const uh = r.used_heating_kwh + r.used_add_heating_kwh, uw = r.used_hotwater_kwh + r.used_add_hotwater_kwh;
+    const hh = r.heat_heating_kwh, hw = r.heat_hotwater_kwh, used = uh + uw;
+    return Object.assign(r, {uh, uw, hh, hw, used, cop: r.hours && used >= 0.1 ? (hh + hw) / used : null, cop_heat: r.hours && uh >= 0.1 ? hh / uh : null, cop_hw: r.hours && uw >= 0.3 ? hw / uw : null});
+  });
+}
+function partial(r, bucket) { return r.t + (BUCKET_MS[bucket] || DAY) > Date.now() - 90 * MIN; }
+
+const TAB_LOAD = {
+  async overview() {
+    const cb = coarseBucket(range.span);
+    const [en, ev] = await Promise.all([api('/api/energy?' + rangeParams({bucket: cb})), api('/api/events?' + rangeParams())]);
+    const rows = energyRows(en);
+    const used = sum(rows.map(r => r.used)), heat = sum(rows.map(r => r.hh + r.hw));
+    const outd = rows.filter(r => r.outdoor_avg_c != null);
+    $('#periodTiles').replaceChildren(
+      tile('Electricity', fmt(used, used < 10 ? 1 : 0), 'kWh'), tile('Heat produced', fmt(heat, heat < 10 ? 1 : 0), 'kWh'),
+      tile('COP', fmt(used > 0.1 ? heat / used : null, 2)), tile('Average outdoor', fmt(outd.length ? sum(outd.map(r => r.outdoor_avg_c)) / outd.length : null, 1), '°C'),
+      tile('Defrosts', fmt(ev.defrosts.length, 0)), tile('Forced stops', fmt(ev.stops.filter(s => s.kind === 'forced').length, 0)));
+    barChart($('#ovEnergy'), rows.map(r => ({t: r.t, partial: partial(r, cb)})),
+      [{name: 'Heating', color: 'var(--c1)', values: rows.map(r => r.uh)}, {name: 'Hot water', color: 'var(--c2)', values: rows.map(r => r.uw)}],
+      {unit: 'kWh', dec: cb === '1h' ? 2 : 1, bucket: cb, aria: 'Stacked bar chart of electricity per period for heating and hot water',
+       extra: i => [{t: 'Outdoor ' + fmt(rows[i].outdoor_avg_c, 1) + ' °C'}]});
+  },
+  async heatpump() { /* live only */ },
+  async efficiency() {
+    const cb = coarseBucket(range.span);
+    const reqs = [api('/api/energy?' + rangeParams({bucket: cb}))];
+    if (cb !== '1d' && range.span >= 3 * DAY) reqs.push(api('/api/energy?' + rangeParams({bucket: '1d'})));
+    const [en, enDay] = await Promise.all(reqs);
+    const rows = energyRows(en);
+    const s = k => sum(rows.map(r => r[k]));
+    const hh = s('hh'), hw = s('hw'), uh = s('uh'), uw = s('uw');
+    $('#copSummary').replaceChildren(...(uh + uw > 0.1 ? ['Over ' + range.label + ' the heat pump delivered ', H('b', null, fmt((hh + hw) / (uh + uw), 2)), ' times as much heat as it used in electricity: ', H('b', null, fmt(uh > 0.1 ? hh / uh : null, 2)), ' for heating and ', H('b', null, fmt(uw >= 0.3 ? hw / uw : null, 2)), ' for hot water. Hot water is ', H('b', null, fmt(hw / (hh + hw) * 100, 0) + '%'), ' of the heat but ', H('b', null, fmt(uw / (uh + uw) * 100, 0) + '%'), ' of the electricity.'] : ['No energy-log data in this period.']));
+    const ax = axisFrom(rows);
+    lineChart($('#copChart'), [
+      {name: 'COP whole period', color: 'var(--c1)', points: rows.map(r => [r.t, r.cop])},
+      {name: 'Heating', color: 'var(--c3)', points: rows.map(r => [r.t, r.cop_heat])},
+      {name: 'Hot water', color: 'var(--c2)', points: rows.map(r => [r.t, r.cop_hw])}],
+      Object.assign(ax, {dec: 2, stepX: BUCKET_MS[cb], yMin: 0, aria: 'Line chart of the COP per period: total, heating and hot water'}));
+    fillTable($('#copBody'), rows.slice().reverse(), r => [[periodLabel(r.t, cb) + (partial(r, cb) ? ' (so far)' : ''), ''], [fmt(r.outdoor_avg_c, 1), 'r'], [fmt(r.hh, 1), 'r'], [fmt(r.hw, 1), 'r'], [fmt(r.used, 2), 'r'], [fmt(r.cop, 2), 'r'], [fmt(r.cop_heat, 2), 'r'], [fmt(r.cop_hw, 2), 'r']]);
+    // scatter of full days
+    const days = (cb === '1d' ? rows : (enDay ? energyRows(enDay) : [])).filter(r => r.hours >= 23 && r.outdoor_avg_c != null);
+    const pts = days.map(r => ({t: r.t, x: r.outdoor_avg_c, y: r.used}));
+    let fit = null;
+    if (pts.length >= 3) {
+      const xs = pts.map(p => 18 - p.x), ys = pts.map(p => p.y), n = xs.length, mx = sum(xs) / n, my = sum(ys) / n;
+      let sxy = 0, sxx = 0; xs.forEach((x, i) => { sxy += (x - mx) * (ys[i] - my); sxx += (x - mx) ** 2; });
+      if (sxx > 0) fit = {slope: sxy / sxx, base: my - sxy / sxx * mx};
+    }
+    $('#fitText').replaceChildren(...(fit ? ['Over these ' + pts.length + ' days, each degree colder than 18 °C costs about ', H('b', null, fmt(fit.slope, 2)), ' kWh extra per day, on top of ', H('b', null, fmt(fit.base, 1)), ' kWh per day for hot water and ventilation.'] : ['Needs at least 3 full days in the selected period.']));
+    if (pts.length >= 3) scatterChart($('#scatter'), pts, fit); else emptyChart($('#scatter'), 'Needs at least 3 full days in the selected period.');
+  },
+  async defrost() {
+    const fb = fineBucket(range.span), showBands = range.span <= 8.5 * DAY;
+    const [ev, ser] = await Promise.all([api('/api/events?' + rangeParams()), api('/api/series?' + rangeParams({ids: '23,1791,1799', bucket: fb, aggs: fb === '1d' || fb === '1w' ? 'avg,min,max' : 'avg'}))]);
+    const rows = rowsOf(ser), dfs = ev.defrosts.map(d => Object.assign(d, {t: ms(d.start), te: d.end ? ms(d.end) : Date.now()}));
+    const ax = axisFrom(rows), bands = showBands ? dfs.map(d => [d.t, d.te]) : null;
+    const daily = fb === '1d' || fb === '1w';
+    lineChart($('#bt21Chart'), daily
+      ? [{name: 'BT21 average', color: 'var(--c1)', points: rows.map(r => [r.t, r['23:avg']])}, {name: 'BT21 lowest', color: 'var(--c5)', points: rows.map(r => [r.t, r['23:min']])}]
+      : [{name: 'BT21 extract air', color: 'var(--c1)', points: rows.map(r => [r.t, r['23:avg']])}],
+      Object.assign({}, ax, {unit: '°C', dec: 1, bands, stepX: BUCKET_MS[fb], aria: 'Line chart of the extract air temperature BT21 with defrosts'}));
+    lineChart($('#redChart'), [{name: daily ? 'Reduction, highest' : 'Airflow reduction', color: 'var(--c3)', points: rows.map(r => [r.t, daily ? r['1791:max'] : r['1791:avg']])}],
+      Object.assign({}, ax, {unit: '%', dec: 1, yMin: 0, bands, stepX: BUCKET_MS[fb], aria: 'Line chart of the airflow reduction by ice'}));
+    // defrosts per day
+    const perDay = new Map();
+    const [a] = bounds();
+    for (let t = a; t <= Date.now() + DAY; t += DAY) perDay.set(localDate(t), 0);
+    dfs.forEach(d => { const k = localDate(d.t); perDay.set(k, (perDay.get(k) || 0) + 1); });
+    const dayKeys = [...perDay.keys()].filter(k => k >= localDate(a) && k <= localDate(Date.now())).sort();
+    const showPerDay = range.span > 2.1 * DAY;
+    $('#dfPerDayTitle').hidden = !showPerDay; $('#dfPerDay').hidden = !showPerDay;
+    if (showPerDay) {
+      const cats = dayKeys.map(k => ({t: localMidnight(k), partial: k === localDate(Date.now())}));
+      barChart($('#dfPerDay'), cats, [{name: 'Defrosts', color: 'var(--c2)', values: dayKeys.map(k => perDay.get(k))}], {dec: 0, bucket: '1d', height: 190, aria: 'Bar chart of the number of defrosts per day'});
+    }
+    const hours = dfs.map(d => d.hours_since_previous).filter(v => v != null);
+    const last = dfs[dfs.length - 1];
+    $('#dfSummary').replaceChildren(...(dfs.length ? ['In ' + range.label + ' the pump defrosted ', H('b', null, String(dfs.length)), ' times, on average every ', H('b', null, fmt(hours.length ? sum(hours) / hours.length : null, 1)), ' hours. The last defrost started ', H('b', null, fmtDT(last.t)), '. A defrost usually started at a frost load of ', H('b', null, fmt(median(dfs.map(d => d.frost_load_kh)), 1)), ' K·h and an airflow reduction of ', H('b', null, fmt(median(dfs.map(d => d.reduction_start_pct)), 1) + '%'), '.'] : ['No defrosts in ' + range.label + '.']));
+    $('#dfTiles').replaceChildren(tile('Defrosts', fmt(dfs.length, 0)), tile('Hours between (median)', fmt(median(hours), 1), 'h'), tile('Frost load at start (median)', fmt(median(dfs.map(d => d.frost_load_kh)), 1), 'K·h'), tile('Reduction after defrost (median)', fmt(median(dfs.map(d => d.reduction_base_pct)), 1), '%'));
+    const MAXROWS = 400, list = dfs.slice().reverse();
+    fillTable($('#dfBody'), list.slice(0, MAXROWS), d => [[fmtDT(d.t), ''], [fmt(d.duration_min, 0), 'r'], [fmt(d.hours_since_previous, 1), 'r'], [fmt(d.bt21_avg_c, 1), 'r'], [fmt(d.bt21_min_c, 1), 'r'], [fmt(d.hz_avg, 0), 'r'], [fmt(d.frost_load_kh, 1), 'r'], [fmt(d.reduction_start_pct, 1), 'r'], [fmt(d.reduction_base_pct, 1), 'r'], [fmt(d.reduction_rate_pct_h, 1), 'r'], [d.hot_water ? 'yes' : '', '']], 'No defrosts in this period.');
+    if (list.length > MAXROWS) $('#dfBody').append(H('tr', null, H('td', {colspan: 11, class: 'muted'}, 'Showing the newest ' + MAXROWS + ' of ' + list.length + ' defrosts.')));
+  },
+  async health() {
+    const cb = coarseBucket(range.span);
+    const [temps, counts, ev] = await Promise.all([
+      api('/api/series?' + rangeParams({ids: '16,19,1800,1806,1799,258', bucket: cb, aggs: 'avg,max'})),
+      api('/api/series?' + rangeParams({ids: '2561,1961,1755', bucket: cb, aggs: 'delta'})),
+      api('/api/events?' + rangeParams())]);
+    const tr = rowsOf(temps), cr = rowsOf(counts), byT = new Map(cr.map(r => [r.t, r]));
+    const ax = axisFrom(tr);
+    lineChart($('#bt14Chart'), [
+      {name: 'Discharge BT14 highest', color: 'var(--c4)', points: tr.map(r => [r.t, r['16:max']])},
+      {name: 'Discharge BT14 average', color: 'var(--c2)', points: tr.map(r => [r.t, r['16:avg']])},
+      {name: 'Suction gas BT17 average', color: 'var(--c1)', points: tr.map(r => [r.t, r['19:avg']])}],
+      Object.assign(ax, {unit: '°C', dec: 1, stepX: BUCKET_MS[cb], ref: {v: LIM.bt14, label: 'limit ' + LIM.bt14 + ' °C'}, aria: 'Line chart of discharge and suction gas temperatures per period'}));
+    barChart($('#startsChart'), cr.map(r => ({t: r.t, partial: partial(r, cb)})), [{name: 'Starts', color: 'var(--c1)', values: cr.map(r => r['2561:delta'])}],
+      {dec: 0, bucket: cb, height: 190, aria: 'Bar chart of compressor starts per period', extra: i => [{t: 'Run hours: ' + fmt(cr[i]['1961:delta'], 0)}]});
+    fillTable($('#healthBody'), tr.slice().reverse(), r => { const c = byT.get(r.t) || {}; return [[periodLabel(r.t, cb) + (partial(r, cb) ? ' (so far)' : ''), ''], [fmt(c['2561:delta'], 0), 'r'], [fmt(c['1961:delta'], 0), 'r'], [fmt(r['16:avg'], 1), 'r'], [fmt(r['16:max'], 1), 'r'], [fmt(r['19:avg'], 1), 'r'], [fmt(r['1800:max'], 1), 'r'], [fmt(r['1806:max'] == null ? null : r['1806:max'] / 1000, 1), 'r'], [fmt(r['1799:avg'], 1), 'r'], [fmt(r['258:avg'], 1), 'r'], [fmt(c['1755:delta'], 1), 'r']]; });
+    const runH = L(1961), starts = L(2561);
+    $('#healthText').replaceChildren('The compressor has run ', H('b', null, fmt(runH, 0)), ' hours, ', H('b', null, fmt(runH > 0 ? L(1963) / runH * 100 : null, 0) + '%'), ' of them for hot water, in ', H('b', null, fmt(starts, 0)), ' starts: on average ', H('b', null, fmt(starts > 0 ? runH / starts : null, 1)), ' hours per start. The additional heater has run ', H('b', null, fmt(L(1755), 0)), ' hours in total.');
+    const stops = ev.stops.filter(s => s.kind !== 'defrost').reverse();
+    const count = k => ev.stops.filter(s => s.kind === k).length;
+    const lastStart = ev.last_compressor_start ? ms(ev.last_compressor_start) : null;
+    $('#stopsText').replaceChildren('In ' + range.label + ' the compressor stopped ', H('b', null, String(count('forced'))), ' times while the house still asked for heat (forced), ', H('b', null, String(count('satisfied'))), ' times because the demand was met, ', H('b', null, String(count('hot water'))), ' times at the end of a hot water run and ', H('b', null, String(count('defrost'))), ' times to defrost.',
+      ...(ev.compressor_running && lastStart ? [' It last started ', H('b', null, fmtDT(lastStart)), '; if it keeps running, the next forced stop is due around ', H('b', null, fmtDT(lastStart + 12 * HOUR)), '.'] : []));
+    fillTable($('#stopsBody'), stops.slice(0, 400), s => [[fmtDT(ms(s.stop)), ''], [s.kind, ''], [fmt(s.run_hours, 1), 'r'], [fmt(s.degree_minutes, 0), 'r'], [fmt(s.off_min, 0), 'r']], 'No compressor stops other than defrosts in this period.');
+  },
+  async trends() {
+    const fb = fineBucket(range.span);
+    const [a, b, c] = await Promise.all([
+      api('/api/series?' + rangeParams({ids: '4,22,23,11,8,2547', bucket: fb, aggs: 'avg'})),
+      api('/api/series?' + rangeParams({ids: '781,1708,1799,258', bucket: fb, aggs: 'avg'})),
+      api('/api/series?' + rangeParams({ids: '22130,1801', bucket: fb, aggs: 'avg'}))]);
+    const ra = rowsOf(a), rb = rowsOf(b), rc = rowsOf(c);
+    const ax = axisFrom(ra), o = x => Object.assign({}, ax, {stepX: BUCKET_MS[fb]}, x);
+    const line = (rows, id, name, color, extra) => Object.assign({name, color, points: rows.map(r => [r.t, r[id + ':avg']])}, extra);
+    lineChart($('#trTemp'), [line(ra, 4, 'Outdoor BT1', 'var(--c1)'), line(ra, 22, 'Exhaust air BT20', 'var(--c3)'), line(ra, 23, 'Extract air BT21', 'var(--c5)'), line(ra, 11, 'Hot water top BT7', 'var(--c4)')], o({unit: '°C', aria: 'Line chart of temperatures'}));
+    lineChart($('#trSupply'), [line(ra, 8, 'Supply BT2', 'var(--c2)'), line(rb, 1708, 'Calculated supply', 'var(--c6)', {dash: '5 4'}), line(ra, 2547, 'Return BT3', 'var(--c1)')], o({unit: '°C', aria: 'Line chart of supply, calculated supply and return temperature'}));
+    lineChart($('#trDm'), [line(rb, 781, 'Degree minutes', 'var(--c4)')], o({dec: 0, aria: 'Line chart of the degree minutes'}));
+    lineChart($('#trHz'), [line(rb, 1799, 'Actual', 'var(--c1)'), line(rb, 258, 'Requested', 'var(--c2)', {dash: '4 3'})], o({unit: 'Hz', dec: 0, yMin: 0, aria: 'Line chart of the compressor frequency'}));
+    lineChart($('#trPower'), [line(rc, 22130, 'Whole unit', 'var(--c1)'), line(rc, 1801, 'Compressor', 'var(--c2)')], o({unit: 'W', dec: 0, yMin: 0, aria: 'Line chart of the power use'}));
+  },
+};
+
+// ---------- tabs, loading and refresh ----------
+const TABS = ['overview', 'heatpump', 'efficiency', 'defrost', 'health', 'trends'];
+let currentTab = 'overview';
+const loaded = {}; // tab -> range key it was drawn for
+let loadSeq = 0;
+async function loadTab(force) {
+  const tab = currentTab, key = range.key + (range.live ? ':' + Math.floor(Date.now() / (5 * MIN)) : '');
+  if (!force && loaded[tab] === key) return;
+  const panel = $(`.panel[data-tab="${tab}"]`), seq = ++loadSeq;
+  panel.classList.add('loading');
+  try {
+    await TAB_LOAD[tab]();
+    loaded[tab] = key;
+    $$('.err', panel).forEach(e => e.remove());
+  } catch (e) {
+    if (!$('.err', panel)) panel.prepend(H('p', {class: 'err'}, 'Could not load: ' + e.message));
+  } finally { if (seq === loadSeq) panel.classList.remove('loading'); }
+}
+function showTab(t) {
+  currentTab = TABS.includes(t) ? t : 'overview';
+  $$('.panel').forEach(p => { p.hidden = p.dataset.tab !== currentTab; });
+  $$('.tab').forEach(b => { const on = b.dataset.tab === currentTab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+  writeHash();
+  loadTab(false);
+}
+function setRange(r) {
+  range = r; for (const k in loaded) delete loaded[k];
+  showRange(); writeHash(); loadTab(true);
+}
+$$('.tab').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$('#tabs').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const i = TABS.indexOf(currentTab), n = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+  showTab(n); $(`.tab[data-tab="${n}"]`).focus();
+});
+$$('#presets button').forEach(b => b.addEventListener('click', () => setRange(presetRange(b.dataset.p))));
+$('#custom').addEventListener('submit', e => { e.preventDefault(); if ($('#from').value && $('#to').value) setRange(customRange($('#from').value, $('#to').value)); });
+window.addEventListener('hashchange', () => {
+  const h = readHash();
+  if (h.r.key !== range.key) { range = h.r; for (const k in loaded) delete loaded[k]; showRange(); }
+  showTab(h.tab);
+});
+let resizeTimer;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { for (const k in loaded) delete loaded[k]; loadTab(true); drawSchema(); }, 250); });
+
+async function refreshLive() {
+  try { await loadLive(); } catch (e) { $('#health span').textContent = 'Could not load: ' + e.message; $('#health').classList.add('bad'); }
+}
+(async function init() {
+  const h = readHash(); range = h.r; currentTab = h.tab;
+  showRange();
+  await refreshLive();
+  showTab(currentTab);
+  loadRecent().catch(() => {});
+  setInterval(refreshLive, 60 * 1000);
+  setInterval(() => { loadRecent().catch(() => {}); if (range.live) loadTab(false); }, 5 * 60 * 1000);
+})();
+</script>
+</body>
+</html>

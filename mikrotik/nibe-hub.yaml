@@ -114,6 +114,8 @@ services:
       MCP_TLS_KEY: /tls/key.pem
       # bearer token for Claude, e.g. from: openssl rand -hex 32
       MCP_TOKEN: ""
+      # optional: a second token that only opens the web dashboard at https://<app-ip>/
+      MCP_DASHBOARD_TOKEN: ""
       # time zone for timestamps and day buckets
       TZ_NAME: Europe/Amsterdam
       RUST_LOG: info
