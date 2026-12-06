@@ -583,6 +583,18 @@ function tile(k, v, u) { return H('div', {class: 'card tile'}, H('div', {class: 
 // ---------- live values ----------
 const LIVE_IDS = [4, 8, 11, 12, 15, 16, 19, 22, 23, 58, 253, 258, 260, 661, 781, 1708, 1709, 1755, 1756, 1790, 1791, 1799, 1800, 1801, 1806, 1961, 1963, 1965, 1973, 1975, 2002, 2547, 2561, 3126, 3154, 3375, 5205, 5952, 22130, -1, -2];
 let live = {}, liveAsOf = null, status = null;
+// Power points are handled in W throughout the page. The pump reports 22130 in kW and 1801 in W,
+// so convert by the unit the catalogue gives rather than assuming one.
+const POWER_IDS = new Set([1801, 22130]);
+const toW = (v, unit) => v == null ? null : /^kw$/i.test(unit || '') ? v * 1000 : v;
+function powerRowsInW(t, rows) {
+  POWER_IDS.forEach(id => {
+    const u = t.series && t.series[id] && t.series[id].unit;
+    if (!/^kw$/i.test(u || '')) return;
+    rows.forEach(r => Object.keys(r).forEach(k => { if (k.startsWith(id + ':') && !k.endsWith(':integral_kwh') && !k.endsWith(':coverage')) r[k] = toW(r[k], u); }));
+  });
+  return rows;
+}
 const L = id => live[id] == null ? null : live[id];
 const defrosting = () => L(3126) === 1 || [120, 140, 160].includes(L(1965));
 const airNow = () => L(1790) == null ? null : L(1790) * (1 - (L(1791) || 0) / 100);
@@ -590,7 +602,7 @@ function heatNow() { const f = L(58), s = L(15), r = L(2547); return (f == null 
 
 async function loadLive() {
   const [st, cur] = await Promise.all([api('/api/status'), api('/api/current?ids=' + LIVE_IDS.join(','))]);
-  status = st; TZ = st.timezone || TZ; live = {}; cur.values.forEach(v => { live[v.id] = v.value; });
+  status = st; TZ = st.timezone || TZ; live = {}; cur.values.forEach(v => { live[v.id] = POWER_IDS.has(v.id) ? toW(v.value, v.unit) : v.value; });
   liveAsOf = cur.data_as_of ? ms(cur.data_as_of) : null;
   drawLive();
 }
@@ -845,7 +857,7 @@ const TAB_LOAD = {
       api('/api/series?' + rangeParams({ids: '4,22,23,11,8,2547', bucket: fb, aggs: 'avg'})),
       api('/api/series?' + rangeParams({ids: '781,1708,1799,258', bucket: fb, aggs: 'avg'})),
       api('/api/series?' + rangeParams({ids: '22130,1801', bucket: fb, aggs: 'avg'}))]);
-    const ra = rowsOf(a), rb = rowsOf(b), rc = rowsOf(c);
+    const ra = rowsOf(a), rb = rowsOf(b), rc = powerRowsInW(c, rowsOf(c));
     const ax = axisFrom(ra), o = x => Object.assign({}, ax, {stepX: BUCKET_MS[fb]}, x);
     const line = (rows, id, name, color, extra) => Object.assign({name, color, points: rows.map(r => [r.t, r[id + ':avg']])}, extra);
     lineChart($('#trTemp'), [line(ra, 4, 'Outdoor BT1', 'var(--c1)'), line(ra, 22, 'Exhaust air BT20', 'var(--c3)'), line(ra, 23, 'Extract air BT21', 'var(--c5)'), line(ra, 11, 'Hot water top BT7', 'var(--c4)')], o({unit: '°C', aria: 'Line chart of temperatures'}));
