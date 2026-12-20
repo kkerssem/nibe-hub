@@ -3,6 +3,7 @@ use chrono_tz::Tz;
 use nibe_core::analysis;
 use nibe_core::api::{AID_MODE_ON, SMART_MODE_AWAY};
 use nibe_core::db::{CatalogFilter, PointInfo, Reader};
+use nibe_core::loxone::{split_error, METER_ENERGY, META_LOXONE_ERROR, META_LOXONE_OK};
 use nibe_core::series::{round, Agg};
 use nibe_core::timeutil::{fmt_ts, now_ms, parse_bucket, parse_time};
 use rmcp::{
@@ -76,6 +77,22 @@ pub fn status_json(r: &Reader, tz: Tz, now: i64) -> Result<Value> {
         "db_megabytes": (s.db_bytes as f64 / 1_048_576.0 * 10.0).round() / 10.0,
         "smart_mode": mode(SMART_MODE_AWAY, "normal", "away")?,
         "aid_mode": mode(AID_MODE_ON, "off", "on")?,
+        "meter": meter_json(r, tz)?,
+    }))
+}
+
+/// State of the independent kWh meter (Loxone), or null when the collector reads none.
+fn meter_json(r: &Reader, tz: Tz) -> Result<Value> {
+    if r.point(METER_ENERGY)?.is_none() {
+        return Ok(Value::Null);
+    }
+    let last_ok = r.meta(META_LOXONE_OK)?.and_then(|v| v.parse::<i64>().ok());
+    let err = r.meta(META_LOXONE_ERROR)?.unwrap_or_default();
+    let last_error = split_error(&err).map(|(t, e)| json!({"at": fmt_ts(t, tz), "error": e}));
+    Ok(json!({
+        "source": "Loxone Miniserver, points -3 (kW) and -4 (kWh)",
+        "last_ok_read": last_ok.map(|t| fmt_ts(t, tz)),
+        "last_error": last_error,
     }))
 }
 
@@ -150,7 +167,7 @@ pub struct CopArgs {
 
 #[tool_router]
 impl NibeServer {
-    #[tool(description = "Health of the collector and the database: last successful poll, number of points and samples, database size, history range and the age of the newest data. Also the pump's smart_mode (normal/away) and aid_mode (off/on, emergency operation without compressor) with the time they last changed. Call this first when data looks stale.")]
+    #[tool(description = "Health of the collector and the database: last successful poll, number of points and samples, database size, history range and the age of the newest data. Also the pump's smart_mode (normal/away) and aid_mode (off/on, emergency operation without compressor) with the time they last changed, and the state of the independent kWh meter (meter: last successful read and last error; null when none is configured). Call this first when data looks stale.")]
     async fn status(&self) -> Result<CallToolResult, McpError> {
         self.run(status_json).await
     }
@@ -232,7 +249,7 @@ impl NibeServer {
         .await
     }
 
-    #[tool(description = "Efficiency overview per bucket (3h, day, week, month) for the NIBE S735C: electricity from integrated power (elec_unit_kwh, elec_compressor_kwh), heat from the pump's energy-log counters (heat_kwh incl. additional heat, heat_compressor_only_kwh, split into heating_kwh and hotwater_kwh), and cop_unit = heat_kwh / elec_unit_kwh and cop_compressor = heat_compressor_only_kwh / elec_compressor_kwh. A COP is only given with at least 1 kWh of heat in the bucket, so short buckets at low load stay empty: use 3h or longer. Also average outdoor and exhaust-air temperature and the compressor duty fraction; lifetime_*_delta_kwh are informational only and are not COP inputs. The heat is NIBE's own estimate, not an independent heat meter. Read the 'notes' in the result before drawing conclusions.")]
+    #[tool(description = "Efficiency overview per bucket (3h, day, week, month) for the NIBE S735C: electricity from integrated power (elec_unit_kwh, elec_compressor_kwh), heat from the pump's energy-log counters (heat_kwh incl. additional heat, heat_compressor_only_kwh, split into heating_kwh and hotwater_kwh), and cop_unit = heat_kwh / elec_unit_kwh and cop_compressor = heat_compressor_only_kwh / elec_compressor_kwh. Where the independent kWh meter covers the bucket, elec_measured_kwh and cop_measured = heat_kwh / elec_measured_kwh are given too: prefer them, the unit's own power reading (22130) reads about 10% low. A COP is only given with at least 1 kWh of heat in the bucket, so short buckets at low load stay empty: use 3h or longer. Also average outdoor and exhaust-air temperature and the compressor duty fraction; lifetime_*_delta_kwh are informational only and are not COP inputs. The heat is NIBE's own estimate, not an independent heat meter. Read the 'notes' in the result before drawing conclusions.")]
     async fn cop(&self, Parameters(a): Parameters<CopArgs>) -> Result<CallToolResult, McpError> {
         self.run(move |r, tz, now| {
             let from = parse_time(&a.from, now, tz)?;
@@ -247,6 +264,6 @@ impl NibeServer {
 #[tool_handler(
     name = "nibe-history",
     version = "0.1.0",
-    instructions = "Read-only history of a NIBE S735C-7 exhaust-air heat pump, collected every minute from its local REST API. Workflow: call `status` to check data freshness, `list_points`/`describe_point` to find point ids, `current` for latest values, `series` for history (time-weighted aggregation per bucket) and `cop` for efficiency per hour/day. Values are already scaled to their unit (the catalogue's divisor has been applied). The store only keeps value changes, so a flat line is a value that did not change, and gaps appear as a coverage below 1 rather than as invented data. Useful points: 4 outdoor temperature BT1, 22 exhaust air BT20 (the heat source), 23 air after the evaporator BT21, 1801 compressor power in W, 22130 total unit power in kW, 1799 compressor frequency in Hz, 5205 real air flow in m3/h, 5952 fan speed in percent, 781 degree minutes, 1973 compressor status (1 = on). Two extra points with negative ids are not NIBE data points but the pump's device modes, usable in `current` and `series` like any point: -1 smart mode away (1 = away, 0 = normal) and -2 aid mode (1 = on: emergency operation, compressor off). Check them when temperatures or power use look unusual."
+    instructions = "Read-only history of a NIBE S735C-7 exhaust-air heat pump, collected every minute from its local REST API. Workflow: call `status` to check data freshness, `list_points`/`describe_point` to find point ids, `current` for latest values, `series` for history (time-weighted aggregation per bucket) and `cop` for efficiency per hour/day. Values are already scaled to their unit (the catalogue's divisor has been applied). The store only keeps value changes, so a flat line is a value that did not change, and gaps appear as a coverage below 1 rather than as invented data. Useful points: 4 outdoor temperature BT1, 22 exhaust air BT20 (the heat source), 23 air after the evaporator BT21, 1801 compressor power in W, 22130 total unit power in kW, 1799 compressor frequency in Hz, 5205 real air flow in m3/h, 5952 fan speed in percent, 781 degree minutes, 1973 compressor status (1 = on). Two extra points with negative ids are not NIBE data points but the pump's device modes, usable in `current` and `series` like any point: -1 smart mode away (1 = away, 0 = normal) and -2 aid mode (1 = on: emergency operation, compressor off). Check them when temperatures or power use look unusual. When a kWh meter is configured, -3 is the measured power of the whole unit in kW and -4 the meter reading in kWh (use aggs delta), read from a Loxone Miniserver; they are independent of the pump and more accurate than 22130."
 )]
 impl ServerHandler for NibeServer {}

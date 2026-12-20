@@ -1,0 +1,18 @@
+{"LL": { "control": "dev/sps/io/21cbdbf6-0003-ce89-ffff8d4e3d0e32ae/all", "value": "0.496", "Code": "200",
+    "output0": { "name": "Pf", "nr": 1, "value": 0.496},
+    "output1": { "name": "Mrc", "nr": 2, "value": 1.266},
+    "output2": { "name": "Rdc", "nr": 3, "value": 0.984},
+    "output3": { "name": "Rldc", "nr": 4, "value": 0.000},
+    "output4": { "name": "Rmc", "nr": 5, "value": 0.984},
+    "output5": { "name": "Rlmc", "nr": 6, "value": 0.000},
+    "output6": { "name": "Ryc", "nr": 7, "value": 0.984},
+    "output7": { "name": "Rlyc", "nr": 8, "value": 0.000},
+    "output8": { "name": "Mrd", "nr": 9, "value": 0.000},
+    "output9": { "name": "Rdd", "nr": 10, "value": 0.000},
+    "output10": { "name": "Rldd", "nr": 11, "value": 0.000},
+    "output11": { "name": "Rmd", "nr": 12, "value": 0.000},
+    "output12": { "name": "Rlmd", "nr": 13, "value": 0.000},
+    "output13": { "name": "Ryd", "nr": 14, "value": 0.000},
+    "output14": { "name": "Rlyd", "nr": 15, "value": 0.000},
+    "output15": { "name": "API", "nr": 16, "value": ""}
+}}

@@ -23,7 +23,7 @@ running() { container list | awk 'NR > 1 { print $1 }' | grep -qx "$NAME"; }
 
 # Each process gets only its own settings from $ENV_FILE: the collector never sees MCP_TOKEN
 # and the MCP server never sees the pump password.
-COLLECTOR_VARS='^(NIBE_[A-Z_]+|DB_PATH|RUST_LOG)='
+COLLECTOR_VARS='^(NIBE_[A-Z_]+|LOXONE_[A-Z_]+|DB_PATH|RUST_LOG)='
 MCP_VARS='^(MCP_[A-Z_]+|DB_PATH|TZ_NAME|RUST_LOG)='
 
 split_env() {

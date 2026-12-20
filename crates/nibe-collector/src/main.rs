@@ -1,12 +1,14 @@
 //! Periodically fetches all data points from the local NIBE REST API and writes the
 //! changes to SQLite. GET requests only; nothing on the heat pump is ever changed.
 
+mod loxone;
 mod tls;
 
 use anyhow::{anyhow, bail, Context, Result};
 use nibe_core::config::env;
 use nibe_core::api::{device_points, normalize_raw, parse_device, parse_point_response, parse_points, ApiPoint};
 use nibe_core::db::Store;
+use nibe_core::loxone::{meter_points, MeterReading, META_LOXONE_ERROR, META_LOXONE_OK};
 use nibe_core::timeutil::now_ms;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -107,6 +109,9 @@ enum Msg {
         reply: oneshot::Sender<usize>,
     },
     Failure { ts_ms: i64, kind: &'static str, duration_ms: i64, error: String },
+    /// Settings kept in `meta`, e.g. the state of the Loxone meter. Not in the poll log, so a
+    /// meter problem never counts as a failed pump poll.
+    Meta(Vec<(&'static str, String)>),
 }
 
 fn writer_thread(mut store: Store, mut rx: mpsc::Receiver<Msg>, poll_secs: u64) -> Result<()> {
@@ -137,6 +142,13 @@ fn writer_thread(mut store: Store, mut rx: mpsc::Receiver<Msg>, poll_secs: u64) 
             }
             Msg::Failure { ts_ms, kind, duration_ms, error } => {
                 store.log_poll(ts_ms, kind, false, 0, 0, duration_ms, Some(&error));
+            }
+            Msg::Meta(items) => {
+                for (k, v) in items {
+                    if let Err(e) = store.set_meta(k, &v) {
+                        warn!("writing {k} failed: {e:#}");
+                    }
+                }
             }
         }
         let now = now_ms();
@@ -187,6 +199,7 @@ async fn full_poll(
     tx: &mpsc::Sender<Msg>,
     first: bool,
     device_fails: &mut u32,
+    meter: Option<&mut loxone::Loxone>,
 ) -> Result<(usize, usize, Vec<i64>)> {
     let t0 = Instant::now();
     let body = match get(client, cfg, "/points").await {
@@ -231,10 +244,29 @@ async fn full_poll(
             }
         }
     }
+    // The Loxone meter is read in the same round, so its values share the pump's timestamp and
+    // the pump's poll log. A failed read stores no value (a gap), never the previous one.
+    let has_meter = meter.is_some();
+    if let Some(m) = meter {
+        let now = now_ms().to_string();
+        match m.read().await {
+            Ok(r) => {
+                values.extend(r.values());
+                let _ = tx.send(Msg::Meta(vec![(META_LOXONE_OK, now), (META_LOXONE_ERROR, String::new())])).await;
+            }
+            Err(e) => {
+                values.extend(MeterReading::missing());
+                let _ = tx.send(Msg::Meta(vec![(META_LOXONE_ERROR, format!("{now} {e:#}"))])).await;
+            }
+        }
+    }
     // the catalogue (titles, units, scale) only changes with a firmware update: refresh at startup and daily
     if first {
         let mut catalog = pts;
         catalog.extend(device_points());
+        if has_meter {
+            catalog.extend(meter_points());
+        }
         tx.send(Msg::Catalog(catalog)).await.map_err(|_| anyhow!("writer has stopped"))?;
     }
     let (reply, rx) = oneshot::channel();
@@ -384,6 +416,16 @@ async fn main() -> Result<()> {
     let writer = std::thread::Builder::new().name("writer".into()).spawn(move || writer_thread(store, rx, poll_secs))?;
 
     let client = build_client(&cfg)?;
+    let mut meter = match loxone::LoxoneConfig::from_env()? {
+        Some(c) => {
+            info!("{}", c.describe());
+            Some(loxone::Loxone::new(c))
+        }
+        None => {
+            info!("Loxone meter not configured (LOXONE_SERIAL not set)");
+            None
+        }
+    };
     let mut tick = tokio::time::interval(cfg.poll);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut first = true;
@@ -402,7 +444,7 @@ async fn main() -> Result<()> {
         }
         let refresh_catalog = first || last_catalog.elapsed() > Duration::from_secs(86_400);
         let result = tokio::select! {
-            r = full_poll(&client, &cfg, &tx, refresh_catalog, &mut device_fails) => r,
+            r = full_poll(&client, &cfg, &tx, refresh_catalog, &mut device_fails, meter.as_mut()) => r,
             _ = &mut shutdown => { info!("stopping"); break; }
         };
         match result {

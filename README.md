@@ -10,6 +10,7 @@ NIBE :8443 --GET /points every 60 s--> nibe-collector --(changes only)--> nibe.d
 
 - **Collector**: the single writer, and it only sends GET requests to the pump. It stores a value only when it changes (around 1000 points, at intervals of 1 s to 1 min). The sensor sentinel -32768 (s16) is stored as NULL. Every successful poll is logged, so a gap in the data is never mistaken for a flat line.
 - **Device modes**: with every full poll the collector also reads `GET /api/v1/devices/{n}` and stores the pump's `smartMode` and `aidMode` as two extra points with negative ids, which can't collide with NIBE's: **-1** smart mode away (0 = normal, 1 = away) and **-2** aid mode (0 = off, 1 = on, emergency operation without the compressor). An unknown or missing mode is stored as NULL. If that request fails, the point values are still stored and the modes keep their last value.
+- **Loxone kWh meter** (optional): with every full poll the collector can also read the heat pump's own kWh meter from a Loxone Miniserver, as the extra points **-3** (measured power, kW) and **-4** (meter reading, kWh). `cop` and the dashboard then use measured electricity instead of the pump's own reading (22130), which reads about 10% low. See [Loxone kWh meter](#loxone-kwh-meter).
 - **MCP server** (rmcp 3.10, streamable HTTP): `status`, `list_points`, `describe_point`, `current`, `series`, `cop`. Aggregation is time-weighted; `coverage` shows how much of each bucket was actually measured. `status` also shows both device modes in words, with the time they last changed. `list_points` shows when each point first appeared; `new_since` and `gone` list the points a firmware update added or removed (the catalogue is refreshed at collector start and daily).
 - Nothing is ever written to the pump, and the MCP server opens the database read-only.
 - **Web dashboard**: the MCP server also serves an English dashboard at `/` (same port and certificate as `/mcp`). See [Web dashboard](#web-dashboard).
@@ -312,11 +313,11 @@ A self-refreshing dashboard artifact needs HTTPS on port 443 with a publicly tru
 
 ## Web dashboard
 
-`nibe-mcp` serves a dashboard at `https://<app-ip>/` (or `http://127.0.0.1:8080/` for the local container), next to `/mcp`. It reads the same database and shows only NIBE data:
+`nibe-mcp` serves a dashboard at `https://<app-ip>/` (or `http://127.0.0.1:8080/` for the local container), next to `/mcp`. It reads the same database and shows the NIBE data, plus the kWh meter when the collector reads one:
 
-- **Overview**: live values, alerts (alarm, additional heater, discharge temperature, compressor limiting, airflow reduction after defrost, starts per day, aid and away mode), electricity today/this week/month/year, and a summary of the selected period.
+- **Overview**: live values (heat pump power from the kWh meter when there is one), alerts (alarm, additional heater, discharge temperature, compressor limiting, airflow reduction after defrost, starts per day, aid and away mode), electricity today/this week/month/year, and a summary of the selected period.
 - **Heat pump**: a diagram of the unit with the current values.
-- **Efficiency**: COP per hour, day or week from the pump's hourly energy log, split into heating and hot water; COP and heat balance now; daily electricity against outdoor temperature.
+- **Efficiency**: COP per hour, day or week from the pump's hourly energy log, split into heating and hot water; COP and heat balance now; daily electricity against outdoor temperature. With a [Loxone kWh meter](#loxone-kwh-meter), periods that the meter measured completely use its kWh, and the power tiles show the measured kW.
 - **Defrost**: extract air (BT21) and airflow reduction with the defrosts, defrosts per day, and every defrost with its frost load and reduction.
 - **Health**: discharge, suction gas, inverter and current per period, compressor starts and run hours, and the compressor stops (forced, satisfied, hot water, defrost).
 - **Trends**: temperatures, supply against calculated supply, degree minutes, compressor frequency and power.
@@ -327,6 +328,30 @@ The page holds no data and loads without a token; its read-only JSON endpoints (
 
 The browser has to trust the server certificate: import `cert.pem` (see [HTTPS for the MCP server](#https-for-the-mcp-server)) into the keychain of each device and mark it trusted, or accept the warning once. The page loads nothing from the internet.
 
+## Loxone kWh meter
+
+A kWh meter on the heat pump's own breaker group measures what the whole unit really uses. The pump's own power reading (22130) and energy log read about 10% low against it, so every COP is about 10% too optimistic without one. The collector can read such a meter from a Loxone Miniserver (tested with a Miniserver Gen 2, firmware 17.3).
+
+**Finding the Miniserver.** The collector looks up `miniserver.local` (`LOXONE_MDNS_NAME`) via mDNS when it starts, and again when the Miniserver can't be reached (at most once a minute), so a new DHCP address is picked up. Set `LOXONE_HOST` when multicast doesn't reach the collector, for example in a local Apple container, which runs in its own VM behind NAT.
+
+**HTTPS.** Loxone gives every Miniserver a Let's Encrypt certificate for `*.<serial>.dyndns.loxonecloud.com`. The collector connects straight to the LAN address it found, but uses the name `<a-b-c-d>.<serial>.dyndns.loxonecloud.com` for TLS, for example `192-168-20-12.504f94a1274b.dyndns.loxonecloud.com`. The certificate is checked against the system CAs. No DNS lookup and no internet are needed, and an mDNS answer from any other device fails the TLS check, because only the real Miniserver holds the private key for its serial. A wrong `LOXONE_SERIAL` shows up as a certificate error.
+
+**The Loxone user.** Create a user (for example `nibe-hub`) in Loxone Config with:
+
+- the **Web/Apps** right: without it, the right password still gets HTTP 401;
+- access to the **Meter block only**. **Internal** access is enough when the collector is in the Miniserver's own subnet, such as the RB5009 app. The Miniserver counts a request from another subnet as external, and answers 403 with internal-only rights. To test from a Mac in another subnet, add external access for a while.
+
+**The request.** `GET /jdev/sps/io/<LOXONE_METER_UUID>/all` returns all outputs of the Meter block ([testdata/loxone_meter_all.json](testdata/loxone_meter_all.json)). The collector takes `Pf` (kW) and `Mrc` (meter reading, kWh) by name, and stores them as points -3 (W, divisor 1000) and -4 (Wh, divisor 1000). A failed read stores no value, so it shows as a gap, and the pump's data is stored as usual. The meter's last successful read and last error are in the `status` tool and `/api/status` under `meter`, not in the poll log, so a meter problem never makes the collector unhealthy. The uuid is in Loxone Config, or in the URL of the block's statistics.
+
+To check the user and the uuid by hand (curl asks for the password):
+
+```sh
+curl -u nibe-hub --resolve 192-168-20-12.504f94a1274b.dyndns.loxonecloud.com:443:192.168.20.12 \
+  https://192-168-20-12.504f94a1274b.dyndns.loxonecloud.com/jdev/sps/io/<uuid>/all
+```
+
+**In the analysis.** `cop` adds `elec_measured_kwh` and `cop_measured` where the meter covers more than 90% of the bucket; the pump's own columns stay next to them. `/api/energy` adds `measured_kwh` and `measured_hours`, and the dashboard uses the meter's kWh for periods in which it measured every hour, split between heating and hot water in the pump's own proportions. The earlier history keeps the pump's own figures, marked ≈ in the efficiency table.
+
 ## Configuration
 
 | variable | default | |
@@ -336,6 +361,10 @@ The browser has to trust the server certificate: import `cert.pem` (see [HTTPS f
 | `NIBE_FAST_IDS`, `NIBE_FAST_SECS` | empty, 10 | fast poll per point via `/points/<id>`; ids the pump doesn't report are skipped with a warning |
 | `NIBE_TLS_FINGERPRINT` | | SHA-256 of the pump's certificate; an empty value is an error; without the variable the certificate is checked against the system CAs, which fails for the pump |
 | `NIBE_INSECURE_TLS` | false | `true` turns certificate verification off; not together with `NIBE_TLS_FINGERPRINT` |
+| `LOXONE_SERIAL` | | the Miniserver's serial number (e.g. `504F94A1274B`); turns the [Loxone kWh meter](#loxone-kwh-meter) on |
+| `LOXONE_USER`, `LOXONE_PASS`, `LOXONE_METER_UUID` | | required with `LOXONE_SERIAL`: a read-only Loxone user and the uuid of the Meter block |
+| `LOXONE_MDNS_NAME` | miniserver.local | the Miniserver's mDNS host name |
+| `LOXONE_HOST` | | fixed IPv4 address instead of mDNS |
 | `DB_PATH` | /data/nibe.db | |
 | `RUST_LOG` | info | log level, e.g. `debug` (logs every poll) |
 | `LOG_TIMESTAMPS` | true | `false` leaves the timestamp out of each log line, for a runtime that adds its own (the app sets it for RouterOS) |
