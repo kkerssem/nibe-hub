@@ -80,6 +80,16 @@ services:
       # optional: points polled more often, here compressor and unit power, every NIBE_FAST_SECS
       NIBE_FAST_IDS: "1801,22130"
       NIBE_FAST_SECS: "10"
+      # optional: the heat pump's own kWh meter in Loxone (see README, "Loxone kWh meter");
+      # leave LOXONE_SERIAL empty to skip it
+      LOXONE_SERIAL: ""
+      # a Loxone user with Web/Apps and internal access to the Meter block only
+      LOXONE_USER: ""
+      LOXONE_PASS: ""
+      # uuid of the Meter block
+      LOXONE_METER_UUID: ""
+      # optional: fixed Miniserver address instead of mDNS (miniserver.local)
+      LOXONE_HOST: ""
       RUST_LOG: info
 
   # Read-only MCP server over HTTPS on port 443 of the app's address.

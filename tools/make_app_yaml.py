@@ -6,7 +6,7 @@
 
 The output contains the pump password, the MCP token and the TLS key: it is written with
 mode 0600 and is git-ignored. Each service gets only its own settings, as with
-tools/run_local.sh: the collector the NIBE_* lines, the MCP server the MCP_* lines and TZ_NAME.
+tools/run_local.sh: the collector the NIBE_* and LOXONE_* lines, the MCP server the MCP_* lines and TZ_NAME.
 """
 import argparse, json, os, re, subprocess, sys
 
@@ -43,7 +43,7 @@ FIXED = {"DB_PATH", "LOG_TIMESTAMPS", "MCP_BIND", "MCP_TLS_CERT", "MCP_TLS_KEY"}
 for k in sorted(FIXED & env.keys()):
     print(f"note: {k} from {args.env} is ignored; the app sets it", file=sys.stderr)
 
-collector = {k: v for k, v in env.items() if (re.fullmatch(r"NIBE_[A-Z_]+", k) or k == "RUST_LOG") and v != ""}
+collector = {k: v for k, v in env.items() if (re.fullmatch(r"(NIBE|LOXONE)_[A-Z_]+", k) or k == "RUST_LOG") and v != ""}
 mcp = {k: v for k, v in env.items() if (re.fullmatch(r"MCP_[A-Z_]+", k) or k in ("TZ_NAME", "RUST_LOG")) and k not in FIXED and v != ""}
 
 # RouterOS replaces [name] placeholders such as [secret:x] or [env:x] in environment values.

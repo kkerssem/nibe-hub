@@ -1,6 +1,7 @@
 //! Query layer on top of the store: time series, raw changes and the COP analysis.
 
 use crate::db::{PointInfo, Reader};
+use crate::loxone::METER_ENERGY;
 use crate::series::{aggregate, build_segments, counter_increase, round, stat, Agg, Gap, Seg};
 use crate::timeutil::{bucket_edges, fmt_ts, Bucket, MAX_BUCKETS};
 use crate::wellknown as wk;
@@ -197,10 +198,12 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
     // informational only: the call works without them
     let prod = load(wk::LIFETIME_PRODUCTION_KWH)?;
     let cons = load(wk::LIFETIME_CONSUMPTION_KWH)?;
+    // the independent kWh meter, when the collector reads one (see loxone.rs)
+    let meter = load(METER_ENERGY)?;
 
     let columns = [
-        "time", "coverage", "elec_unit_kwh", "elec_compressor_kwh", "heat_kwh", "heat_compressor_only_kwh",
-        "cop_unit", "cop_compressor", "heating_kwh", "hotwater_kwh", "lifetime_produced_delta_kwh",
+        "time", "coverage", "elec_unit_kwh", "elec_compressor_kwh", "elec_measured_kwh", "heat_kwh",
+        "heat_compressor_only_kwh", "cop_unit", "cop_compressor", "cop_measured", "heating_kwh", "hotwater_kwh", "lifetime_produced_delta_kwh",
         "lifetime_consumed_delta_kwh", "outdoor_avg_c", "exhaust_avg_c", "compressor_on_fraction",
     ];
     let mut resets = false;
@@ -222,6 +225,15 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
         let cov_comp = stat(&comp_s, b0, b1).covered_ms as f64 / len;
         let elec_unit = aggregate(&unit_s, b0, b1, Agg::IntegralKwh, &unit_i.unit);
         let elec_comp = aggregate(&comp_s, b0, b1, Agg::IntegralKwh, &comp_i.unit);
+        let (elec_measured, cov_meter) = match &meter {
+            Some((_, m)) => {
+                let c = stat(m, b0, b1).covered_ms as f64 / len;
+                // the meter is a counter, so a short gap loses nothing; but with too little of the
+                // bucket measured the reading at its edges is not known well enough
+                (if c > COP_MIN_COVERAGE { counter_increase(m, b0, b1).map(|(inc, _)| inc) } else { None }, c)
+            }
+            None => (None, 0.0),
+        };
         let heating = increase(&h_in_s, b0, b1);
         let hotwater = increase(&w_in_s, b0, b1);
         let heat = sum(heating, hotwater);
@@ -229,10 +241,12 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
         let cells = [
             cell(elec_unit),
             cell(elec_comp),
+            cell(elec_measured),
             cell(heat),
             cell(heat_co),
             cell(cop(heat, elec_unit, cov_unit)),
             cell(cop(heat_co, elec_comp, cov_comp)),
+            cell(cop(heat, elec_measured, cov_meter)),
             cell(heating),
             cell(hotwater),
             cell(delta(&prod, b0, b1)),
@@ -253,11 +267,15 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
         "elec_unit_kwh = ∫ 'Instantaneous used power' (point 22130, whole unit incl. fans and additional heat); elec_compressor_kwh = ∫ 'Compressor power input' (point 1801). coverage = the lower measured share of these two points.".to_string(),
         "heat_kwh = increase of the energy-log counters 27382+27383 (heating + hot water, incl. additional heat); heat_compressor_only_kwh = 27378+27379. They count in steps of 0.1 kWh, so prefer buckets of 3h or longer.".to_string(),
         format!("cop_unit = heat_kwh / elec_unit_kwh; cop_compressor = heat_compressor_only_kwh / elec_compressor_kwh. Each is only given with at least {COP_MIN_HEAT_KWH} kWh of heat and more than {}% coverage of its own power point; at low load a short bucket stays empty.", COP_MIN_COVERAGE * 100.0),
+        "elec_measured_kwh = increase of the independent kWh meter on the heat pump's breaker group (point -4, read from a Loxone Miniserver), only where it covers more than 90% of the bucket; cop_measured = heat_kwh / elec_measured_kwh. Prefer these over the unit's own power reading (22130), which reads about 10% low against the meter.".to_string(),
         "The heat is NIBE's own estimate (flow × temperature difference), not an independent heat meter.".to_string(),
         "lifetime_*_delta (points 28392/28393) move in coarse steps and are not suitable for short buckets; their meaning is not validated.".to_string(),
     ];
     if resets {
         notes.push("an energy-log counter dropped in this range (reset from the pump's menu?); the drop was skipped, so the heat around it may be up to one poll short".into());
+    }
+    if meter.is_none() {
+        notes.push("no kWh meter is configured (point -4 missing); elec_measured_kwh and cop_measured are empty".into());
     }
     if prod.is_none() || cons.is_none() {
         notes.push("points 28392/28393 are not in this pump's catalogue; the lifetime_* columns are empty".into());

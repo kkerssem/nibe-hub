@@ -7,6 +7,7 @@ pub mod config;
 pub mod dashboard;
 pub mod db;
 pub mod logging;
+pub mod loxone;
 pub mod series;
 pub mod timeutil;
 pub mod wellknown;

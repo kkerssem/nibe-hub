@@ -3,7 +3,8 @@
 
 use crate::analysis::{coverage, segments, Coverage};
 use crate::db::Reader;
-use crate::series::{round, stat, value_at, Seg};
+use crate::loxone::METER_ENERGY;
+use crate::series::{counter_increase, round, stat, value_at, Seg};
 use crate::timeutil::{bucket_edges, fmt_ts, Bucket, MAX_BUCKETS};
 use crate::wellknown as wk;
 use anyhow::{bail, Result};
@@ -51,10 +52,13 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
         logs.push(segments(reader, &info, first_hour, read_to, &cov)?);
     }
     let out = load(reader, wk::OUTDOOR_BT1, from, to, &cov)?;
+    let meter = load(reader, METER_ENERGY, first_hour, to, &cov)?;
 
     let n = LOG_POINTS.len();
     let mut sums = vec![vec![0.0f64; n]; edges.len()];
     let mut hours = vec![0u32; edges.len()];
+    let mut measured = vec![0.0f64; edges.len()];
+    let mut measured_hours = vec![0u32; edges.len()];
     let mut h = first_hour;
     while h < to {
         let read_at = h + HOUR + LOG_READ_DELAY;
@@ -65,13 +69,22 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
                 sums[b][i] += v.unwrap_or(0.0);
             }
             hours[b] += 1;
+            // the independent meter over the same hour, when it covers (nearly) all of it
+            if let Some(m) = &meter {
+                if stat(m, h, h + HOUR).covered_ms as f64 >= 0.9 * HOUR as f64 {
+                    if let Some((inc, _)) = counter_increase(m, h, h + HOUR) {
+                        measured[b] += inc;
+                        measured_hours[b] += 1;
+                    }
+                }
+            }
         }
         h += HOUR;
     }
 
     let mut columns = vec!["time", "hours"];
     columns.extend(LOG_POINTS.iter().map(|(name, _)| *name));
-    columns.push("outdoor_avg_c");
+    columns.extend(["measured_kwh", "measured_hours", "outdoor_avg_c"]);
     let mut rows = Vec::new();
     for (i, e) in edges.iter().enumerate() {
         let (b0, b1) = (e.0.max(from), e.1.min(to));
@@ -86,6 +99,8 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
         for v in &sums[i] {
             row.push(if hours[i] > 0 { json!(round(*v)) } else { Value::Null });
         }
+        row.push(if measured_hours[i] > 0 { json!(round(measured[i])) } else { Value::Null });
+        row.push(json!(measured_hours[i]));
         row.push(opt(outdoor));
         rows.push(Value::Array(row));
     }
@@ -95,6 +110,7 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
             "Sums of the pump's hourly energy log (points 25154/25155 produced, 25158/25159 used, 25162/25163 used by the additional heater). Each hour is counted in the bucket in which it starts.",
             "hours = the number of hours in the bucket with a log value; the hour that is still running has none yet.",
             "Used energy is the whole unit (compressor, fans, pumps), as booked by the pump per purpose.",
+            "measured_kwh = increase of the independent kWh meter (point -4) over the measured_hours of those hours that it covered; empty without a meter. The pump's own used energy reads about 10% low against it.",
         ],
     }))
 }
