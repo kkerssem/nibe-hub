@@ -750,7 +750,7 @@ function axisFrom(rows) {
 }
 function energyRows(t) {
   return rowsOf(t).map(r => {
-    const uh = r.used_heating_kwh + r.used_add_heating_kwh, uw = r.used_hotwater_kwh + r.used_add_hotwater_kwh;
+    let uh = r.used_heating_kwh + r.used_add_heating_kwh, uw = r.used_hotwater_kwh + r.used_add_hotwater_kwh;
     const hh = r.heat_heating_kwh, hw = r.heat_hotwater_kwh;
     // the meter replaces the pump's booking when it measured every hour of the period; the split
     // between heating and hot water then follows the pump's proportions
