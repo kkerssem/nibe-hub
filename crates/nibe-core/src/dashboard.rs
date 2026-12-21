@@ -53,12 +53,22 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
     }
     let out = load(reader, wk::OUTDOOR_BT1, from, to, &cov)?;
     let meter = load(reader, METER_ENERGY, first_hour, to, &cov)?;
+    let counter = load(reader, wk::LIFETIME_CONSUMPTION_KWH, first_hour, to, &cov)?;
 
     let n = LOG_POINTS.len();
     let mut sums = vec![vec![0.0f64; n]; edges.len()];
     let mut hours = vec![0u32; edges.len()];
     let mut measured = vec![0.0f64; edges.len()];
     let mut measured_hours = vec![0u32; edges.len()];
+    let mut counted = vec![0.0f64; edges.len()];
+    let mut counted_hours = vec![0u32; edges.len()];
+    // increase of a counter over the hour, when it covers (nearly) all of it
+    let hour_increase = |segs: &Option<Vec<Seg>>, h: i64| {
+        segs.as_ref()
+            .filter(|s| stat(s, h, h + HOUR).covered_ms as f64 >= 0.9 * HOUR as f64)
+            .and_then(|s| counter_increase(s, h, h + HOUR))
+            .map(|(inc, _)| inc)
+    };
     let mut h = first_hour;
     while h < to {
         let read_at = h + HOUR + LOG_READ_DELAY;
@@ -69,14 +79,13 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
                 sums[b][i] += v.unwrap_or(0.0);
             }
             hours[b] += 1;
-            // the independent meter over the same hour, when it covers (nearly) all of it
-            if let Some(m) = &meter {
-                if stat(m, h, h + HOUR).covered_ms as f64 >= 0.9 * HOUR as f64 {
-                    if let Some((inc, _)) = counter_increase(m, h, h + HOUR) {
-                        measured[b] += inc;
-                        measured_hours[b] += 1;
-                    }
-                }
+            // the independent meter over the same hour, else the pump's consumption counter
+            if let Some(inc) = hour_increase(&meter, h) {
+                measured[b] += inc;
+                measured_hours[b] += 1;
+            } else if let Some(inc) = hour_increase(&counter, h) {
+                counted[b] += inc;
+                counted_hours[b] += 1;
             }
         }
         h += HOUR;
@@ -84,7 +93,7 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
 
     let mut columns = vec!["time", "hours"];
     columns.extend(LOG_POINTS.iter().map(|(name, _)| *name));
-    columns.extend(["measured_kwh", "measured_hours", "outdoor_avg_c"]);
+    columns.extend(["measured_kwh", "measured_hours", "counter_kwh", "counter_hours", "outdoor_avg_c"]);
     let mut rows = Vec::new();
     for (i, e) in edges.iter().enumerate() {
         let (b0, b1) = (e.0.max(from), e.1.min(to));
@@ -101,6 +110,8 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
         }
         row.push(if measured_hours[i] > 0 { json!(round(measured[i])) } else { Value::Null });
         row.push(json!(measured_hours[i]));
+        row.push(if counted_hours[i] > 0 { json!(round(counted[i])) } else { Value::Null });
+        row.push(json!(counted_hours[i]));
         row.push(opt(outdoor));
         rows.push(Value::Array(row));
     }
@@ -111,6 +122,7 @@ pub fn energy_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket)
             "hours = the number of hours in the bucket with a log value; the hour that is still running has none yet.",
             "Used energy is the whole unit (compressor, fans, pumps), as booked by the pump per purpose.",
             "measured_kwh = increase of the independent kWh meter (point -4) over the measured_hours of those hours that it covered; empty without a meter. The pump's own used energy reads about 10% low against it.",
+            "counter_kwh = increase of the pump's total consumption counter (point 28393) over the counter_hours that the meter did not cover. It agrees with the meter within about 1%, but counts in steps of 0.1 kWh: over a single hour that is up to 20%, summed over consecutive hours the steps cancel out.",
         ],
     }))
 }

@@ -175,7 +175,7 @@ dialog form{display:flex;flex-direction:column;gap:12px}
     <p class="txt" id="copSummary">—</p>
     <div class="chart" id="copChart"></div>
     <div class="scroll"><table><thead><tr><th>Period</th><th class="r">Outdoor (°C)</th><th class="r">Heat, heating (kWh)</th><th class="r">Heat, hot water (kWh)</th><th class="r">Electricity (kWh)</th><th class="r">COP</th><th class="r">COP heating</th><th class="r">COP hot water</th></tr></thead><tbody id="copBody"></tbody></table></div>
-    <p class="note">All figures come from the pump's hourly energy log: heat produced and electricity used, separately for heating and hot water. The electricity is the whole unit, including fan and pumps. Where the kWh meter on the heat pump's breaker group measured every hour of a period, its kWh replace the pump's own booking (which reads about 10% low), split between heating and hot water in the pump's proportions; the pump's own figures are marked ≈. A dash means too little energy in that period for a meaningful COP (hot water: less than 0.3 kWh used). The heat is the pump's own estimate (flow × temperature difference), not an independent heat meter.</p>
+    <p class="note">All figures come from the pump's hourly energy log: heat produced and electricity used, separately for heating and hot water. The electricity is the whole unit, including fan and pumps. The pump's own booking reads about 10% low, so the electricity of a period comes from the kWh meter on the heat pump's breaker group where it measured, and from the pump's total consumption counter (within about 1% of the meter) for the hours before the meter. The counter counts in steps of 0.1 kWh, so it is only used for a period with at least 2 kWh; shorter periods, such as single hours before the meter, keep the pump's booking and are marked ≈. Measured electricity is split between heating and hot water in the pump's proportions. A dash means too little energy in that period for a meaningful COP (hot water: less than 0.3 kWh used). The heat is the pump's own estimate (flow × temperature difference), not an independent heat meter.</p>
   </section>
   <section class="card">
     <h2>Efficiency now</h2>
@@ -643,23 +643,29 @@ function drawLive() {
 // ---------- alerts (live values + last 24 h) ----------
 let recent = null; // {startsToday, events24}
 async function loadRecent() {
-  const [starts, ev, ytd] = await Promise.all([
+  // the meter in its own request: a row's coverage is the lowest of its points, and the meter
+  // has no data before it was installed
+  const year = {from: localDate(Date.now()).slice(0, 4) + '-01-01', bucket: '1d'};
+  const [starts, ev, ytd, ytdMeter] = await Promise.all([
     api('/api/series?' + qs({ids: '2561', from: 'today', bucket: '1d', aggs: 'delta'})),
     api('/api/events?' + qs({from: '-24h'})),
-    api('/api/series?' + qs({ids: status && status.meter ? '22130,-4' : '22130', from: localDate(Date.now()).slice(0, 4) + '-01-01', bucket: '1d', aggs: 'integral_kwh,delta'})),
+    api('/api/series?' + qs(Object.assign({ids: '22130,28393', aggs: 'integral_kwh,delta'}, year))),
+    status && status.meter ? api('/api/series?' + qs(Object.assign({ids: '-4', aggs: 'delta'}, year))) : null,
   ]);
+  const meterDay = new Map(ytdMeter ? rowsOf(ytdMeter).filter(r => r.coverage >= 0.9).map(r => [r.t, r['-4:delta']]) : []);
   const sr = starts.rows[0];
-  recent = {startsToday: sr ? sr[2] : null, events: ev, ytd: rowsOf(ytd)};
+  recent = {startsToday: sr ? sr[2] : null, events: ev, ytd: rowsOf(ytd).map(r => Object.assign(r, {meter: meterDay.get(r.t)}))};
   $('#startsToday').textContent = fmt(recent.startsToday, 0);
   // electricity totals by local calendar period
   const today = localDate(Date.now()), p = localParts(Date.now());
   const dow = (new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay() + 6) % 7;
   const monday = new Date(Date.UTC(p.year, p.month - 1, p.day) - dow * DAY).toISOString().slice(0, 10);
-  // per day the meter where it covered (nearly) the whole day, else the pump's own reading
-  const dayKwh = r => r['-4:delta'] != null && r.coverage >= 0.9 ? r['-4:delta'] : r['22130:integral_kwh'];
+  // per day the meter where it covered (nearly) the whole day, else the pump's consumption
+  // counter, else the integral of its power reading (about 10% low)
+  const dayKwh = r => r.meter != null ? r.meter : r.coverage >= 0.9 && r['28393:delta'] != null ? r['28393:delta'] : r['22130:integral_kwh'];
   const tot = pred => sum(recent.ytd.filter(r => pred(localDate(r.t))).map(dayKwh));
-  const firstMeasured = recent.ytd.find(r => r['-4:delta'] != null && r.coverage >= 0.9);
-  $('#energyTotals').replaceChildren('Electricity used by the heat pump (whole unit): today ', H('b', null, fmt(tot(d => d === today), 1)), ' kWh · this week ', H('b', null, fmt(tot(d => d >= monday), 1)), ' kWh · this month ', H('b', null, fmt(tot(d => d.slice(0, 7) === today.slice(0, 7)), 0)), ' kWh · this year ', H('b', null, fmt(tot(() => true), 0)), ' kWh' + (status && status.history_from && status.history_from.slice(0, 4) === today.slice(0, 4) ? ' (since the history starts)' : '') + '.' + (firstMeasured ? ' Measured by the kWh meter from ' + periodLabel(firstMeasured.t, '1d') + '; earlier days are the pump\'s own reading, about 10% low.' : ''));
+  const firstMeasured = recent.ytd.find(r => r.meter != null);
+  $('#energyTotals').replaceChildren('Electricity used by the heat pump (whole unit): today ', H('b', null, fmt(tot(d => d === today), 1)), ' kWh · this week ', H('b', null, fmt(tot(d => d >= monday), 1)), ' kWh · this month ', H('b', null, fmt(tot(d => d.slice(0, 7) === today.slice(0, 7)), 0)), ' kWh · this year ', H('b', null, fmt(tot(() => true), 0)), ' kWh' + (status && status.history_from && status.history_from.slice(0, 4) === today.slice(0, 4) ? ' (since the history starts)' : '') + '.' + (firstMeasured ? ' Measured by the kWh meter from ' + periodLabel(firstMeasured.t, '1d') + '; earlier days come from the pump\'s total consumption counter.' : ' From the pump\'s total consumption counter.'));
   drawAlerts();
 }
 const LIM = {bt14: 100, air: 3, starts: 24, hzgap: 5};
@@ -752,18 +758,25 @@ function energyRows(t) {
   return rowsOf(t).map(r => {
     let uh = r.used_heating_kwh + r.used_add_heating_kwh, uw = r.used_hotwater_kwh + r.used_add_hotwater_kwh;
     const hh = r.heat_heating_kwh, hw = r.heat_hotwater_kwh;
-    // the meter replaces the pump's booking when it measured every hour of the period; the split
-    // between heating and hot water then follows the pump's proportions
-    const measured = r.hours > 0 && r.measured_hours === r.hours && r.measured_kwh != null && uh + uw > 0;
-    if (measured) { const k = r.measured_kwh / (uh + uw); uh *= k; uw *= k; }
+    // The meter, or for hours without it the pump's consumption counter (28393), replaces the
+    // pump's booking when together they cover every hour of the period; the split between heating
+    // and hot water then follows the pump's proportions. The counter counts in 0.1 kWh steps, so it
+    // is only used when it counted at least 2 kWh in the period.
+    const mh = r.measured_hours || 0, ch = r.counter_hours || 0;
+    const ok = r.hours > 0 && mh + ch === r.hours && uh + uw > 0 && (ch === 0 || r.counter_kwh >= 2);
+    if (ok) { const k = ((r.measured_kwh || 0) + (r.counter_kwh || 0)) / (uh + uw); uh *= k; uw *= k; }
+    const src = !r.hours ? null : !ok ? 'log' : ch === 0 ? 'meter' : mh === 0 ? 'counter' : 'both';
     const used = uh + uw;
-    return Object.assign(r, {uh, uw, hh, hw, used, measured, cop: r.hours && used >= 0.1 ? (hh + hw) / used : null, cop_heat: r.hours && uh >= 0.1 ? hh / uh : null, cop_hw: r.hours && uw >= 0.3 ? hw / uw : null});
+    return Object.assign(r, {uh, uw, hh, hw, used, src, cop: r.hours && used >= 0.1 ? (hh + hw) / used : null, cop_heat: r.hours && uh >= 0.1 ? hh / uh : null, cop_hw: r.hours && uw >= 0.3 ? hw / uw : null});
   });
 }
-// which electricity the rows of a period use: the meter, the pump's own booking, or both
+// which electricity the rows of a period use: the meter, the pump's consumption counter, or the
+// pump's hourly booking (about 10% low)
 function srcLabel(rows) {
-  const n = rows.filter(r => r.hours > 0), m = n.filter(r => r.measured).length;
-  return !n.length ? '' : m === n.length ? ' (meter)' : m ? ' (partly meter)' : ' (NIBE)';
+  const s = new Set(rows.filter(r => r.src).map(r => r.src));
+  if (!s.size) return '';
+  if (s.has('log')) return s.size === 1 ? ' (NIBE booking, ≈)' : ' (partly NIBE booking, ≈)';
+  return s.has('counter') || s.has('both') ? (s.has('meter') || s.has('both') ? ' (meter + NIBE counter)' : ' (NIBE counter)') : ' (meter)';
 }
 function partial(r, bucket) { return r.t + (BUCKET_MS[bucket] || DAY) > Date.now() - 90 * MIN; }
 
@@ -799,7 +812,7 @@ const TAB_LOAD = {
       {name: 'Heating', color: 'var(--c3)', points: rows.map(r => [r.t, r.cop_heat])},
       {name: 'Hot water', color: 'var(--c2)', points: rows.map(r => [r.t, r.cop_hw])}],
       Object.assign(ax, {dec: 2, stepX: BUCKET_MS[cb], yMin: 0, aria: 'Line chart of the COP per period: total, heating and hot water'}));
-    fillTable($('#copBody'), rows.slice().reverse(), r => [[periodLabel(r.t, cb) + (partial(r, cb) ? ' (so far)' : ''), ''], [fmt(r.outdoor_avg_c, 1), 'r'], [fmt(r.hh, 1), 'r'], [fmt(r.hw, 1), 'r'], [(r.measured || !r.hours ? '' : '≈') + fmt(r.used, 2), 'r'], [fmt(r.cop, 2), 'r'], [fmt(r.cop_heat, 2), 'r'], [fmt(r.cop_hw, 2), 'r']]);
+    fillTable($('#copBody'), rows.slice().reverse(), r => [[periodLabel(r.t, cb) + (partial(r, cb) ? ' (so far)' : ''), ''], [fmt(r.outdoor_avg_c, 1), 'r'], [fmt(r.hh, 1), 'r'], [fmt(r.hw, 1), 'r'], [(r.src === 'log' ? '≈' : '') + fmt(r.used, 2), 'r'], [fmt(r.cop, 2), 'r'], [fmt(r.cop_heat, 2), 'r'], [fmt(r.cop_hw, 2), 'r']]);
     // scatter of full days
     const days = (cb === '1d' ? rows : (enDay ? energyRows(enDay) : [])).filter(r => r.hours >= 23 && r.outdoor_avg_c != null);
     const pts = days.map(r => ({t: r.t, x: r.outdoor_avg_c, y: r.used}));
