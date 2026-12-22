@@ -1,4 +1,5 @@
-//! The independent kWh meter (point -4) in the COP and energy tables.
+//! The independent kWh meter (point -4), and the pump's consumption counter (28393) as the
+//! fallback, in the COP and energy tables.
 
 use nibe_core::analysis::cop_table;
 use nibe_core::api::ApiPoint;
@@ -24,7 +25,8 @@ fn point(id: i64, title: &str, unit: &str, divisor: i64) -> ApiPoint {
 /// Four hours of polls every minute. Heat: 1.8 + 0.2 kWh per hour from the energy-log counters
 /// and the hourly log. The unit's own power reads 500 W, the meter counts 550 Wh per hour, and
 /// the meter could not be read in minutes 150-170, a third of the third hour, and in minutes
-/// 200-202, a few minutes of the fourth.
+/// 200-202, a few minutes of the fourth. The pump's total consumption counter counts 560 Wh per
+/// hour in steps of 0.1 kWh, without gaps.
 fn record(name: &str, with_meter: bool) -> Reader {
     let path = std::env::temp_dir().join(format!("nibe-test-{}-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm"] {
@@ -49,6 +51,7 @@ fn record(name: &str, with_meter: bool) -> Reader {
         (25159, "Energy log used hot water", "kWh", 10),
         (25162, "Energy log used add. heat heating", "kWh", 10),
         (25163, "Energy log used add. heat hot water", "kWh", 10),
+        (28393, "Tot. consumption", "kWh", 10),
     ] {
         cat.insert(id, point(id, title, unit, div));
     }
@@ -74,6 +77,7 @@ fn record(name: &str, with_meter: bool) -> Reader {
             (25159, Some(1)),
             (25162, Some(0)),
             (25163, Some(0)),
+            (28393, Some(40_000 + m * 56 / 600)),
         ];
         if with_meter {
             let gap = (150..=170).contains(&m) || (200..=202).contains(&m);
@@ -101,14 +105,20 @@ fn cop_uses_the_meter_where_it_covers_the_bucket() {
     let v = cop_table(&r, tz, 0, 4 * HOUR + HOUR / 2, Bucket::Fixed(HOUR)).unwrap();
     let rows = v["rows"].as_array().unwrap();
     let (em, cm, cu) = (col(&v, "elec_measured_kwh"), col(&v, "cop_measured"), col(&v, "cop_unit"));
+    let (e, src, c) = (col(&v, "elec_kwh"), col(&v, "elec_source"), col(&v, "cop"));
     for row in &rows[..2] {
         assert!(approx(row[em].as_f64(), 0.55), "{row}");
+        // the best figure is the meter's
+        assert_eq!(row[src], json!("meter"), "{row}");
+        assert!(approx(row[e].as_f64(), 0.55) && approx(row[c].as_f64(), 2.0 / 0.55), "{row}");
         assert!(approx(row[cm].as_f64(), 2.0 / 0.55), "{row}");
         // the unit's own reading stays next to it
         assert!(approx(row[cu].as_f64(), 4.0), "{row}");
     }
     // a third of the third hour unmeasured: no measured value rather than a guess
     assert!(rows[2][em].is_null() && rows[2][cm].is_null(), "{}", rows[2]);
+    // and the counter's 0.5 kWh in one hour is too coarse to stand in for it
+    assert!(rows[2][e].is_null() && rows[2][src].is_null() && rows[2][c].is_null(), "{}", rows[2]);
     // a few minutes missing: still measured, and the counter loses nothing over the gap
     assert!(approx(rows[3][em].as_f64(), 0.55), "{}", rows[3]);
 }
@@ -120,9 +130,16 @@ fn cop_without_a_meter_says_so() {
     let v = cop_table(&r, tz, 0, 2 * HOUR, Bucket::Fixed(HOUR)).unwrap();
     assert!(v["rows"][0][col(&v, "elec_measured_kwh")].is_null());
     assert!(v["notes"].to_string().contains("no kWh meter is configured"));
+    // over four hours the counter has counted enough: 2.2 kWh, rounded down to its 0.1 steps
+    let v = cop_table(&r, tz, 0, 4 * HOUR, Bucket::Day).unwrap();
+    let row = &v["rows"][0];
+    assert_eq!(row[col(&v, "elec_source")], json!("counter"), "{row}");
+    assert!(approx(row[col(&v, "elec_kwh")].as_f64(), 2.2), "{row}");
+    assert!(approx(row[col(&v, "cop")].as_f64(), row[col(&v, "heat_kwh")].as_f64().unwrap() / 2.2), "{row}");
     let v = energy_table(&r, tz, 0, 2 * HOUR, Bucket::Fixed(HOUR)).unwrap();
     assert!(v["rows"][0][col(&v, "measured_kwh")].is_null());
     assert_eq!(v["rows"][0][col(&v, "measured_hours")], json!(0));
+    assert_eq!(v["rows"][0][col(&v, "counter_hours")], json!(1));
 }
 
 #[test]
@@ -142,9 +159,16 @@ fn energy_table_counts_measured_hours() {
     assert_eq!(rows[2][h], json!(1));
     assert_eq!(rows[2][mh], json!(0));
     assert!(rows[2][mk].is_null());
+    // ... so the counter fills it in
+    let (ck, chs) = (col(&v, "counter_kwh"), col(&v, "counter_hours"));
+    assert_eq!(rows[2][chs], json!(1));
+    assert!(rows[2][ck].as_f64().is_some_and(|x| (0.5..=0.6).contains(&x)), "{}", rows[2]);
+    assert_eq!(rows[0][chs], json!(0));
+    assert!(rows[0][ck].is_null());
     // one bucket over all three (a local day): two of the three hours measured
     let v = energy_table(&r, tz, 0, 3 * HOUR, Bucket::Day).unwrap();
     let row = &v["rows"][0];
     assert_eq!((row[col(&v, "hours")].clone(), row[col(&v, "measured_hours")].clone()), (json!(3), json!(2)));
     assert!(approx(row[col(&v, "measured_kwh")].as_f64(), 1.1), "{row}");
+    assert_eq!(row[col(&v, "counter_hours")], json!(1));
 }

@@ -149,6 +149,9 @@ pub fn series_table(reader: &Reader, tz: Tz, ids: &[i64], from: i64, to: i64, bu
 pub const COP_MIN_HEAT_KWH: f64 = 1.0;
 /// ... and the electricity of that bucket measured over more than this share of it.
 pub const COP_MIN_COVERAGE: f64 = 0.9;
+/// The pump's total consumption counter (28393) counts in steps of 0.1 kWh; from this increase
+/// on that rounding is at most 5%, so it can stand in for the meter.
+pub const COUNTER_MIN_KWH: f64 = 2.0;
 
 /// Heat divided by electricity, only when the heat is large enough to be meaningful and the
 /// power point that gives the electricity was measured over (nearly) the whole bucket.
@@ -202,8 +205,8 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
     let meter = load(METER_ENERGY)?;
 
     let columns = [
-        "time", "coverage", "elec_unit_kwh", "elec_compressor_kwh", "elec_measured_kwh", "heat_kwh",
-        "heat_compressor_only_kwh", "cop_unit", "cop_compressor", "cop_measured", "heating_kwh", "hotwater_kwh", "lifetime_produced_delta_kwh",
+        "time", "coverage", "elec_unit_kwh", "elec_compressor_kwh", "elec_measured_kwh", "elec_kwh", "elec_source", "heat_kwh",
+        "heat_compressor_only_kwh", "cop_unit", "cop_compressor", "cop_measured", "cop", "heating_kwh", "hotwater_kwh", "lifetime_produced_delta_kwh",
         "lifetime_consumed_delta_kwh", "outdoor_avg_c", "exhaust_avg_c", "compressor_on_fraction",
     ];
     let mut resets = false;
@@ -234,6 +237,17 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
             }
             None => (None, 0.0),
         };
+        // best electricity figure: the meter, else the pump's own consumption counter when it
+        // covers the bucket and has counted enough for its 0.1 kWh steps not to matter
+        let counter = cons.as_ref().and_then(|(_, s)| {
+            let c = stat(s, b0, b1).covered_ms as f64 / len;
+            (c > COP_MIN_COVERAGE).then(|| counter_increase(s, b0, b1).map(|(inc, _)| inc)).flatten()
+        });
+        let (elec, elec_source, cov_elec) = match (elec_measured, counter) {
+            (Some(m), _) => (Some(m), json!("meter"), cov_meter),
+            (None, Some(c)) if c >= COUNTER_MIN_KWH => (Some(c), json!("counter"), 1.0),
+            _ => (None, Value::Null, 0.0),
+        };
         let heating = increase(&h_in_s, b0, b1);
         let hotwater = increase(&w_in_s, b0, b1);
         let heat = sum(heating, hotwater);
@@ -242,11 +256,14 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
             cell(elec_unit),
             cell(elec_comp),
             cell(elec_measured),
+            cell(elec),
+            elec_source,
             cell(heat),
             cell(heat_co),
             cell(cop(heat, elec_unit, cov_unit)),
             cell(cop(heat_co, elec_comp, cov_comp)),
             cell(cop(heat, elec_measured, cov_meter)),
+            cell(cop(heat, elec, cov_elec)),
             cell(heating),
             cell(hotwater),
             cell(delta(&prod, b0, b1)),
@@ -269,7 +286,8 @@ pub fn cop_table(reader: &Reader, tz: Tz, from: i64, to: i64, bucket: Bucket) ->
         format!("cop_unit = heat_kwh / elec_unit_kwh; cop_compressor = heat_compressor_only_kwh / elec_compressor_kwh. Each is only given with at least {COP_MIN_HEAT_KWH} kWh of heat and more than {}% coverage of its own power point; at low load a short bucket stays empty.", COP_MIN_COVERAGE * 100.0),
         "elec_measured_kwh = increase of the independent kWh meter on the heat pump's breaker group (point -4, read from a Loxone Miniserver), only where it covers more than 90% of the bucket; cop_measured = heat_kwh / elec_measured_kwh. Prefer these over the unit's own power reading (22130), which reads about 10% low against the meter.".to_string(),
         "The heat is NIBE's own estimate (flow × temperature difference), not an independent heat meter.".to_string(),
-        "lifetime_*_delta (points 28392/28393) move in coarse steps and are not suitable for short buckets; their meaning is not validated.".to_string(),
+        format!("elec_kwh and cop = the best electricity figure per bucket, with elec_source: \"meter\" (elec_measured_kwh), else \"counter\": the increase of the pump's total consumption counter (point 28393), when it covers more than 90% of the bucket and counted at least {COUNTER_MIN_KWH} kWh (it counts in steps of 0.1 kWh, so use 3h or longer). That counter agreed with the meter within about 1%, while 22130 misses a constant base load of about 50 W. Use cop for comparisons across time, including the history from before the meter."),
+        "lifetime_*_delta (points 28392/28393) move in steps of 0.1 kWh and are not suitable for short buckets; lifetime_consumed_delta_kwh is the counter behind elec_source \"counter\".".to_string(),
     ];
     if resets {
         notes.push("an energy-log counter dropped in this range (reset from the pump's menu?); the drop was skipped, so the heat around it may be up to one poll short".into());
